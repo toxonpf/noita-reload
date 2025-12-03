@@ -146,9 +146,12 @@ StopHotkeyHandler(*) {
 ShowSettingsGui(*) {
     global gGuiSettings
 
-    if !IsSet(gGuiSettings) {
-        CreateSettingsGui()
+    ; Пересоздаём окно настроек каждый раз, чтобы не оставлять старые контролы.
+    if IsSet(gGuiSettings) {
+        try gGuiSettings.Destroy()
     }
+    gGuiSettings := ""
+    CreateSettingsGui()
     FillSettingsFromConfig()
     gGuiSettings.Show()
 }
@@ -276,26 +279,6 @@ FillSettingsFromConfig() {
     gGuiSettings["Btn2Y"].Value := btn2[2]
     gGuiSettings["Btn3X"].Value := btn3[1]
     gGuiSettings["Btn3Y"].Value := btn3[2]
-
-    ; удаляем старые строки проверок
-    for row in gCheckCtrls {
-        if row.HasOwnProp("DragCtrl")
-            row.DragCtrl.Destroy()
-        if row.HasOwnProp("EnabledCtrl")
-            row.EnabledCtrl.Destroy()
-        if row.HasOwnProp("OpCtrl")
-            row.OpCtrl.Destroy()
-        if row.HasOwnProp("NameCtrl")
-            row.NameCtrl.Destroy()
-        if row.HasOwnProp("XCtrl")
-            row.XCtrl.Destroy()
-        if row.HasOwnProp("YCtrl")
-            row.YCtrl.Destroy()
-        if row.HasOwnProp("ColorCtrl")
-            row.ColorCtrl.Destroy()
-        if row.HasOwnProp("PixelBtn")
-            row.PixelBtn.Destroy()
-    }
     gCheckCtrls := []
 
     ; пересоздаём строки по текущему gChecks

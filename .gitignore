@@ -1,0 +1,5 @@
+# Build/packaging tools and downloads
+ahk-v2.zip
+.tools/
+.tools/*
+*.bak
