@@ -211,25 +211,51 @@ CreateGeneralTab() {
 }
 
 InstallBridge(*) {
-    game := ProcessExist("noita.exe")
-    folder := ""
-    if game
-        try SplitPath(ProcessGetPath(game), , &folder)
+    folder := NoitaFolder(ProcessExist("noita.exe"))
     folder := DirSelect(folder != "" ? "*" folder : "", 0, "Папка Noita, в которой лежит noita.exe")
-    if folder = ""
+    if folder != ""
+        InstallBridgeInto(folder)
+}
+
+NoitaFolder(pid) {
+    folder := ""
+    if pid
+        try SplitPath(ProcessGetPath(pid), , &folder)
+    return folder
+}
+
+InstallBridgeInto(folder) {
+    if !FileExist(folder "\noita.exe") {
+        MsgBox("Выберите папку, где находится noita.exe.", "Noita Reload", "Icon!")
         return
-    if !FileExist(folder "\noita.exe")
-        return SettingsError("Выберите папку, где находится noita.exe.")
+    }
     destination := folder "\mods\noita_reload_bridge"
     try {
         DirCreate(destination)
         FileInstall("noita_reload_bridge\mod.xml", destination "\mod.xml", true)
         FileInstall("noita_reload_bridge\init.lua", destination "\init.lua", true)
     } catch as err {
-        return SettingsError("Не удалось установить мод. " err.Message)
+        MsgBox("Не удалось установить мод.`n" err.Message, "Noita Reload", "Icon!")
+        return
     }
-    MsgBox("В Noita откройте «Моды», включите «Небезопасные моды» и Noita Reload Bridge. Примените изменения и начните обычный забег."
-        , "Мод установлен")
+    MsgBox("Файлы скопированы. Если мод не появился в меню, перезапустите Noita.`n`n" BridgeSetupHelp(), "Мод установлен")
+}
+
+RequireBridge(gameWindow) {
+    folder := NoitaFolder(WinGetPID(gameWindow))
+    if folder = ""
+        return true
+    destination := folder "\mods\noita_reload_bridge"
+    if FileExist(destination "\mod.xml") && FileExist(destination "\init.lua")
+        return true
+    if MsgBox("Условия по названию требуют Noita Reload Bridge. Установить мод в папку игры?"
+        , "Noita Reload", 0x40034) = "Yes"
+        InstallBridgeInto(folder)
+    return false
+}
+
+BridgeSetupHelp() {
+    return "В Noita откройте «Моды», включите «Небезопасные моды» и Noita Reload Bridge. Примените изменения и войдите в обычный забег без паузы."
 }
 
 AddPointHeaders(y, withColor := false) {
@@ -695,20 +721,24 @@ StartRoll(*) {
         MsgBox("Откройте Noita и войдите в забег перед запуском ролла.", "Noita Reload", "Icon!")
         return
     }
+    gameWindow := "ahk_id " game
+    usesBridge := RollUses(groups, false)
+    if usesBridge && !RequireBridge(gameWindow)
+        return
     try SaveConfig(gConfig, gConfigFile)
     catch as err {
         MsgBox("Не удалось записать настройки.`n" err.Message, "Noita Reload", "Icon!")
         return
     }
 
-    run := {Window: "ahk_id " game, Stop: false, FocusLost: false, Attempts: 0, Inventory: false}
-    usesBridge := RollUses(groups, false)
+    run := {Window: gameWindow, Stop: false, FocusLost: false, Attempts: 0, Inventory: false}
     usesPixels := RollUses(groups, true)
     request := "", previousWorld := ""
     gRun := run
     SetRunning(true)
     status := "Ролл остановлен"
     detail := ""
+    failed := false
     try {
         WinMinimize("ahk_id " gMain.Hwnd)
         WinActivate(run.Window)
@@ -724,12 +754,8 @@ StartRoll(*) {
                 if !snapshot
                     break
                 previousWorld := snapshot.World
-            } else {
-                while CanContinue(run) && ReadPixel(gConfig.Load.X, gConfig.Load.Y) = gConfig.Load.Color
-                    Sleep(50)
-                if !WaitDuringRoll(run, 500)
-                    break
-            }
+            } else if !WaitForLoadingPixel(run, gConfig.Load)
+                break
             if usesPixels {
                 Send("{" gConfig.InvKey "}")
                 run.Inventory := true
@@ -756,6 +782,7 @@ StartRoll(*) {
         else if detail = ""
             detail := "Проверено забегов: " run.Attempts
     } catch as err {
+        failed := true
         status := "Ошибка ролла"
         detail := err.Message
     } finally {
@@ -767,6 +794,10 @@ StartRoll(*) {
         gMain["Status"].Text := status
         gMain["Result"].Text := detail
         WinRestore("ahk_id " gMain.Hwnd)
+    }
+    if failed {
+        WinActivate("ahk_id " gMain.Hwnd)
+        MsgBox(detail, "Ролл остановлен", 0x40030)
     }
 }
 
@@ -805,6 +836,18 @@ WaitDuringRoll(run, ms) {
         if remaining <= 0
             return true
         Sleep(Min(remaining, 30))
+    }
+    return false
+}
+
+WaitForLoadingPixel(run, point) {
+    deadline := A_TickCount + 40000
+    while CanContinue(run) {
+        if ReadPixel(point.X, point.Y) != point.Color
+            return WaitDuringRoll(run, 500)
+        if A_TickCount >= deadline
+            throw Error("Цвет пикселя загрузки не изменился. Проверьте эту точку в основных настройках.")
+        Sleep(50)
     }
     return false
 }
@@ -977,7 +1020,7 @@ WaitForBridge(run, request, previousWorld) {
         if snapshot && snapshot.World != previousWorld
             return snapshot
         if A_TickCount >= deadline
-            throw Error(previousWorld = "" ? "Включите Noita Reload Bridge в меню модов и войдите в забег."
+            throw Error(previousWorld = "" ? "Noita не передала данные о забеге.`n`n" BridgeSetupHelp()
                 : "Новый забег не загрузился. Проверьте клики перезапуска.")
         Sleep(60)
     }
