@@ -1,475 +1,750 @@
 ﻿#Requires AutoHotkey v2.0
+#SingleInstance Ignore
 
-; ==========================
-; ГЛОБАЛЬНЫЕ НАСТРОЙКИ ПО УМОЛЧАНИЮ
-; ==========================
-
-global loadX  := 50
-global loadY  := 500
-global loadColor := 0x000000     ; цвет пикселя загрузки (чёрный экран)
-
-global btn1 := [957, 728]        ; координаты трёх кнопок меню (как в твоём старом скрипте)
-global btn2 := [656, 374]
-global btn3 := [920, 547]
-
-global InvKey := "Tab"           ; клавиша открытия инвентаря
-
-global gStartHotkey := "F6"
-global gStopHotkey  := "F7"
-
-global gIsBotRunning := false
-global gChecks := []             ; список всех проверок: {Enabled, Name, X, Y, ColorInt}
-
-global gGuiMain
-global gGuiSettings
-global gCheckCtrls := []         ; массив контролов для каждой проверки в окне настроек
-global MAX_CHECKS := 10
-global gRowStartY := 0
-global gRowHeight := 36
-global gOpGap := 0
-global gColDrag := 0, gColEnabled := 0, gColOp := 0, gColName := 0, gColX := 0, gColY := 0, gColColor := 0, gColBtn := 0
-global gConfigFile := A_ScriptDir . "\noita_reload.ini"
-global gPickTarget := {Kind: "", Index: 0} ; текущий режим захвата пикселя
-global gDragInfo := {Active: false, SourceIdx: 0}
+global gConfigFile := A_ScriptDir "\noita_reload.ini"
+global gConfig := LoadConfig(gConfigFile)
+global gMain := 0, gSettings := 0, gDraft := 0
+global gGroupIndex := 0, gCheckIndex := 0
+global gTargetOptions := [], gPick := 0, gRun := 0
 
 CoordMode("Pixel", "Screen")
 CoordMode("Mouse", "Screen")
 
-; ==========================
-; ЗАПУСК
-; ==========================
+CreateMain()
+if !BindHotkeys(gConfig.StartKey, gConfig.StopKey) {
+    gConfig.StartKey := "F6"
+    gConfig.StopKey := "F7"
+    BindHotkeys(gConfig.StartKey, gConfig.StopKey)
+}
+RefreshMainTarget()
 
-LoadConfigFromFile()
-CreateMainGui()
-BindHotkeys(gStartHotkey, gStopHotkey)
+^!p::CapturePoint()
 
-; глобальный хоткей для захвата пикселя
-^!p::CapturePixel()
+CreateMain() {
+    global gMain
+    gMain := NewWindow("+AlwaysOnTop", "Noita Reload")
+    Heading(gMain, "x24 y16 w472 h36", "Noita Reload", 20)
+    gMain.AddText("x24 y64 w472 h20", "Что ролить")
+    gMain.AddDropDownList("x24 y88 w472 r12 vTarget").OnEvent("Change", SelectTarget)
+    gMain.AddText("x24 y124 w472 h40 c635D53 vTargetNote")
 
-; перехват клика по хэндлу перетаскивания строк
-OnMessage(0x201, DragLButtonDown) ; WM_LBUTTONDOWN
+    gMain.AddButton("x24 y172 w164 h36 Default vStart", "Запустить ролл").OnEvent("Click", StartRoll)
+    gMain.AddButton("x196 y172 w124 h36 vStop Disabled", "Остановить").OnEvent("Click", StopRoll)
+    gMain.AddText("x332 y172 w164 h36 Right +0x200 c635D53 vKeys")
 
-return
-
-
-; ==========================
-; ГЛАВНОЕ ОКНО
-; ==========================
-
-CreateMainGui() {
-    global gGuiMain, gStartHotkey, gStopHotkey
-
-    gGuiMain := Gui("+AlwaysOnTop", "Noita Reload")
-    gGuiMain.BackColor := "F4F6FA"
-    gGuiMain.SetFont("s10", "Segoe UI")
-    gGuiMain.SetFont("s18 Bold c17233B")
-    gGuiMain.Add("Text", "x20 y18 w400 h34", "Noita Reload")
-    gGuiMain.SetFont("s9 Norm c63748A")
-    gGuiMain.Add("Text", "x21 y54 w400 h22", "Проверка условий и перезапуск забега")
-
-    gGuiMain.SetFont("s9 c17233B")
-    gGuiMain.Add("GroupBox", "x20 y87 w410 h91", "Управление")
-    gGuiMain.Add("Text", "x35 y117 w90 h22", "Запуск")
-    gGuiMain.Add("Edit", "x98 y113 w82 h26 vStartKey", gStartHotkey)
-    gGuiMain.Add("Text", "x209 y117 w90 h22", "Остановка")
-    gGuiMain.Add("Edit", "x300 y113 w110 h26 vStopKey", gStopHotkey)
-    gGuiMain.SetFont("s9 c63748A")
-    gGuiMain.Add("Text", "x35 y148 w375 h20", "Захват пикселя: Ctrl+Alt+P")
-
-    gGuiMain.SetFont("s10 Bold c176B43")
-    gGuiMain.Add("Text", "x20 y194 w410 h27 vStatusText", "Статус: Ожидание")
-    gGuiMain.SetFont("s9 Norm c17233B")
-    btnStart    := gGuiMain.Add("Button", "x20 y231 w128 h34", "Запустить")
-    btnStop     := gGuiMain.Add("Button", "x158 y231 w128 h34", "Остановить")
-    btnSettings := gGuiMain.Add("Button", "x296 y231 w134 h34", "Настройки")
-    btnExit     := gGuiMain.Add("Button", "x320 y277 w110 h28", "Выход")
-
-    btnSettings.OnEvent("Click", ShowSettingsGui)
-    btnStart.OnEvent("Click", StartFromGui)
-    btnStop.OnEvent("Click", (*) => StopBot())
-    btnExit.OnEvent("Click", (*) => ExitApp())
-
-    gGuiMain.OnEvent("Close", (*) => ExitApp())
-
-    gGuiMain.Show("w450 h315")
+    gMain.AddText("x24 y228 w472 h24 c71501E vStatus", "Готов к запуску")
+    gMain.AddText("x24 y252 w472 h44 c635D53 vResult", "Начинайте из забега с закрытым инвентарём")
+    gMain.AddButton("x24 y308 w152 h32 vRules", "Условия ролла").OnEvent("Click", (*) => OpenSettings(1))
+    gMain.AddButton("x184 y308 w176 h32 vGeneral", "Основные настройки").OnEvent("Click", (*) => OpenSettings(2))
+    gMain.OnEvent("Close", (*) => ExitApp())
+    gMain.Show("w520 h364")
 }
 
-UpdateStatus(text) {
-    global gGuiMain
-    try gGuiMain["StatusText"].Value := "Статус: " . text
+NewWindow(options, title) {
+    guiObj := Gui(options, title)
+    guiObj.BackColor := "F6F4EF"
+    guiObj.SetFont("s10 c26231E", "Segoe UI")
+    return guiObj
 }
 
-StartFromGui(*) {
-    global gGuiMain
+Heading(guiObj, options, text, size := 12) {
+    guiObj.SetFont("s" size " w600 c26231E")
+    guiObj.AddText(options, text)
+    guiObj.SetFont("s10 w400 c26231E")
+}
 
-    gGuiMain.Submit(false)
-    startKey := gGuiMain["StartKey"].Value
-    stopKey  := gGuiMain["StopKey"].Value
+RefreshMainTarget() {
+    global gMain, gConfig, gTargetOptions
+    gTargetOptions := [0]
+    labels := ["Любой вариант с галочкой"]
+    nameCounts := Map()
+    nameCounts.CaseSense := false
+    for group in gConfig.Groups
+        if EnabledChecks(group)
+            nameCounts[group.Name] := nameCounts.Get(group.Name, 0) + 1
+    for index, group in gConfig.Groups {
+        if EnabledChecks(group) {
+            gTargetOptions.Push(index)
+            labels.Push(nameCounts[group.Name] > 1 ? group.Name " · " index : group.Name)
+        }
+    }
+    selected := 1
+    for optionIndex, groupIndex in gTargetOptions
+        if groupIndex = gConfig.Target
+            selected := optionIndex
+    gConfig.Target := gTargetOptions[selected]
+    gMain["Target"].Delete()
+    gMain["Target"].Add(labels)
+    gMain["Target"].Choose(selected)
+    gMain["Keys"].Text := gConfig.StartKey " / " gConfig.StopKey
+    RefreshTargetNote()
+}
 
-    if (startKey = "")
-        startKey := "F6"
-    if (stopKey = "")
-        stopKey := "F7"
+SelectTarget(*) {
+    global gConfig, gTargetOptions, gMain
+    gConfig.Target := gTargetOptions[gMain["Target"].Value]
+    RefreshTargetNote()
+}
 
-    if !BindHotkeys(startKey, stopKey)
+RefreshTargetNote() {
+    global gMain, gConfig, gTargetOptions
+    if gTargetOptions.Length = 1 {
+        note := "Добавьте вариант и включите хотя бы одно условие"
+    } else if gConfig.Target {
+        count := EnabledChecks(gConfig.Groups[gConfig.Target])
+        note := "Стоп при совпадении всех включённых условий варианта (" count ")"
+    } else {
+        count := 0
+        for group in gConfig.Groups
+            if group.Enabled && EnabledChecks(group)
+                count += 1
+        note := count ? "Стоп при первом совпадении · вариантов в поиске: " count
+            : "Выберите цель из списка или отметьте варианты в условиях ролла"
+    }
+    gMain["TargetNote"].Text := note
+}
+
+OpenSettings(tab) {
+    global gSettings, gDraft, gConfig, gMain, gRun
+    if gRun
         return
-    StartBot()
+    if gSettings {
+        gSettings["Tab"].Choose(tab)
+        gSettings.Show()
+        return
+    }
+    gDraft := CopyConfig(gConfig)
+    gSettings := NewWindow("+Owner" gMain.Hwnd, "Настройки Noita Reload")
+    tabs := gSettings.AddTab3("x16 y16 w800 h512 vTab", ["Условия ролла", "Основные"])
+    tabs.UseTab(1)
+    CreateRulesTab()
+    tabs.UseTab(2)
+    CreateGeneralTab()
+    tabs.UseTab()
+    gSettings.AddText("x24 y548 w484 h24 +0x200 c635D53 vSettingsNote", "Захват с экрана — Ctrl+Alt+P")
+    gSettings.AddButton("x532 y544 w128 h32", "Отмена").OnEvent("Click", CloseSettings)
+    gSettings.AddButton("x668 y544 w140 h32 Default", "Сохранить").OnEvent("Click", SaveAndCloseSettings)
+    gSettings.OnEvent("Close", CloseSettings)
+    gSettings.OnEvent("Escape", CloseSettings)
+    RenderGroups(gDraft.Target)
+    tabs.Choose(tab)
+    gSettings.Show("w832 h592")
 }
 
-; ==========================
-; ПРИВЯЗКА ГОРЯЧИХ КЛАВИШ
-; ==========================
+CreateRulesTab() {
+    global gSettings
+    Heading(gSettings, "x36 y56 w248 h24", "Варианты через ИЛИ")
+    gSettings.AddText("x36 y84 w760 h24 c635D53", "Любой вариант подходит, если в нём совпали все условия с галочкой")
+    groups := gSettings.AddListView("x36 y116 w248 h288 Checked -Multi NoSortHdr vGroups", ["Что ролить", "Усл."])
+    groups.ModifyCol(1, 174)
+    groups.ModifyCol(2, "48 Right")
+    groups.OnEvent("ItemFocus", SelectGroup)
+    groups.OnEvent("ItemCheck", ToggleGroup)
+    gSettings.AddButton("x36 y412 w248 h32", "Добавить вариант").OnEvent("Click", AddGroup)
+    gSettings.AddButton("x36 y452 w120 h32 vCopyGroup", "Дублировать").OnEvent("Click", CopyGroup)
+    gSettings.AddButton("x164 y452 w120 h32 vRemoveGroup", "Удалить").OnEvent("Click", RemoveGroup)
+    gSettings.AddText("x36 y492 w248 h24 c635D53", "Галочка добавляет вариант в ИЛИ")
 
-BindHotkeys(startKey, stopKey) {
-    global gStartHotkey, gStopHotkey
-    static prevStart := ""
-    static prevStop  := ""
+    gSettings.AddText("x304 y116 w492 h20", "Название варианта")
+    gSettings.AddEdit("x304 y140 w492 h28 vGroupName").OnEvent("Change", RenameGroup)
+    Heading(gSettings, "x304 y184 w492 h24", "Условия через И")
+    checks := gSettings.AddListView("x304 y212 w492 h144 Checked -Multi NoSortHdr vChecks", ["Условие", "Цвет", "X", "Y"])
+    checks.ModifyCol(1, 244)
+    checks.ModifyCol(2, 112)
+    checks.ModifyCol(3, "54 Right")
+    checks.ModifyCol(4, "54 Right")
+    checks.OnEvent("ItemFocus", SelectCheck)
+    checks.OnEvent("ItemCheck", ToggleCheck)
 
-    startKey := Trim(startKey)
-    stopKey := Trim(stopKey)
-    if (startKey = stopKey) {
-        MsgBox("Для запуска и остановки нужны разные клавиши.")
-        return false
+    gSettings.AddButton("x304 y364 w172 h32 vAddCheck", "Добавить условие").OnEvent("Click", AddCheck)
+    gSettings.AddButton("x484 y364 w100 h32 vRemoveCheck", "Удалить").OnEvent("Click", RemoveCheck)
+    gSettings.AddText("x304 y412 w492 h20", "Что проверяем в инвентаре")
+    gSettings.AddEdit("x304 y436 w492 h28 vCheckName").OnEvent("Change", EditCheck)
+    for field in [["Сравнение", "x304 w144"], ["Цвет RGB", "x456 w92"], ["X", "x556 w52"], ["Y", "x616 w52"]]
+        gSettings.AddText(field[2] " y472 h20 c635D53", field[1])
+    gSettings.AddDropDownList("x304 y496 w144 vCompare Choose1", ["Цвет совпадает", "Цвет отличается"]).OnEvent("Change", EditCheck)
+    gSettings.AddEdit("x456 y496 w92 h24 vCheckColor").OnEvent("Change", EditCheck)
+    gSettings.AddEdit("x556 y496 w52 h24 Right vCheckX").OnEvent("Change", EditCheck)
+    gSettings.AddEdit("x616 y496 w52 h24 Right vCheckY").OnEvent("Change", EditCheck)
+    gSettings.AddButton("x676 y492 w120 h28 vPickCheck", "Снять пиксель").OnEvent("Click", (*) => BeginPick("check"))
+}
+
+CreateGeneralTab() {
+    global gSettings, gDraft
+    Heading(gSettings, "x36 y56 w760 h24", "Клавиши")
+    for index, item in [["StartKey", "Запуск ролла"], ["StopKey", "Остановка ролла"], ["InvKey", "Инвентарь в Noita"]] {
+        x := 36 + (index - 1) * 216
+        gSettings.AddText("x" x " y88 w196 h20", item[2])
+        gSettings.AddEdit("x" x " y112 w192 h28 v" item[1], gDraft.%item[1]%)
+    }
+    gSettings.AddText("x36 y148 w760 h20 c635D53", "Инвентарь должен открываться и закрываться одной клавишей, например Tab")
+
+    Heading(gSettings, "x36 y184 w760 h24", "Ожидание загрузки")
+    gSettings.AddText("x36 y212 w760 h36 c635D53", "Снимите пиксель с экрана загрузки. Пока его цвет совпадает, скрипт ждёт и не открывает инвентарь.")
+    AddPointHeaders(244, true)
+    AddGeneralPoint(268, "Пиксель загрузки", "load", gDraft.Load, true)
+
+    Heading(gSettings, "x36 y316 w760 h24", "Клики для нового забега")
+    gSettings.AddText("x36 y344 w760 h20 c635D53", "При несовпадении скрипт нажимает Esc и кликает по трём точкам сверху вниз")
+    AddPointHeaders(372)
+    for index, caption in ["1. «Новая игра» в меню паузы", "2. Запуск выбранного режима", "3. Подтверждение «Да»"]
+        AddGeneralPoint(396 + (index - 1) * 40, caption, "Click" index, gDraft.Clicks[index])
+}
+
+AddPointHeaders(y, withColor := false) {
+    global gSettings
+    gSettings.AddText("x380 y" y " w72 h20 c635D53", "X")
+    gSettings.AddText("x460 y" y " w72 h20 c635D53", "Y")
+    if withColor
+        gSettings.AddText("x540 y" y " w108 h20 c635D53", "Цвет RGB")
+}
+
+AddGeneralPoint(y, caption, key, point, withColor := false) {
+    global gSettings
+    gSettings.AddText("x36 y" y " w332 h28 +0x200", caption)
+    gSettings.AddEdit("x380 y" y " w72 h28 Right v" key "X", point.X)
+    gSettings.AddEdit("x460 y" y " w72 h28 Right v" key "Y", point.Y)
+    if withColor
+        gSettings.AddEdit("x540 y" y " w108 h28 v" key "Color", FormatColor(point.Color))
+    buttonText := withColor ? "Снять пиксель" : "Снять точку"
+    gSettings.AddButton("x656 y" y " w140 h28", buttonText).OnEvent("Click", (*) => BeginPick(key))
+}
+
+RenderGroups(wanted := 0) {
+    global gSettings, gDraft, gGroupIndex
+    list := gSettings["Groups"]
+    gGroupIndex := 0
+    list.Delete()
+    for group in gDraft.Groups
+        list.Add(group.Enabled ? "Check" : "", DisplayGroup(group), EnabledChecks(group))
+    if list.GetCount() {
+        wanted := Max(1, Min(wanted, list.GetCount()))
+        list.Modify(wanted, "Select Focus Vis")
+    }
+    SelectGroup(list, wanted)
+}
+
+DisplayGroup(group) {
+    return Trim(group.Name) = "" ? "Без названия" : group.Name
+}
+
+SelectGroup(ctrl, row) {
+    global gSettings, gDraft, gGroupIndex
+    if row < 1 || row > gDraft.Groups.Length
+        row := 0
+    gGroupIndex := row
+    gSettings["GroupName"].Value := row ? gDraft.Groups[row].Name : ""
+    for name in ["GroupName", "CopyGroup", "RemoveGroup", "Checks", "AddCheck"]
+        gSettings[name].Enabled := !!row
+    RenderChecks()
+}
+
+ToggleGroup(ctrl, row, checked) {
+    global gDraft
+    if row >= 1 && row <= gDraft.Groups.Length
+        gDraft.Groups[row].Enabled := checked
+}
+
+RenameGroup(ctrl, *) {
+    global gDraft, gGroupIndex, gSettings
+    if !gGroupIndex
+        return
+    group := gDraft.Groups[gGroupIndex]
+    group.Name := ctrl.Value
+    gSettings["Groups"].Modify(gGroupIndex, "Col1", DisplayGroup(group))
+}
+
+AddGroup(*) {
+    global gDraft, gSettings
+    gDraft.Groups.Push(NewGroup("Вариант " (gDraft.Groups.Length + 1)))
+    RenderGroups(gDraft.Groups.Length)
+    gSettings["GroupName"].Focus()
+}
+
+CopyGroup(*) {
+    global gDraft, gGroupIndex, gSettings
+    group := CopyGroupData(gDraft.Groups[gGroupIndex])
+    group.Name .= " (копия)"
+    gDraft.Groups.Push(group)
+    RenderGroups(gDraft.Groups.Length)
+    gSettings["GroupName"].Focus()
+}
+
+RemoveGroup(*) {
+    global gDraft, gGroupIndex
+    removed := gGroupIndex
+    gDraft.Groups.RemoveAt(removed)
+    if gDraft.Target = removed
+        gDraft.Target := 0
+    else if gDraft.Target > removed
+        gDraft.Target -= 1
+    RenderGroups(removed)
+}
+
+RenderChecks(wanted := 0) {
+    global gSettings, gDraft, gGroupIndex, gCheckIndex
+    list := gSettings["Checks"]
+    gCheckIndex := 0
+    list.Delete()
+    if gGroupIndex {
+        for check in gDraft.Groups[gGroupIndex].Checks
+            list.Add(check.Enabled ? "Check" : "", CheckColumns(check)*)
+    }
+    if list.GetCount() {
+        wanted := Max(1, Min(wanted, list.GetCount()))
+        list.Modify(wanted, "Select Focus Vis")
+    }
+    SelectCheck(list, wanted)
+}
+
+CheckColumns(check) {
+    name := Trim(check.Name) = "" ? "Без названия" : check.Name
+    comparator := check.Compare = "NE" ? "≠ " : "= "
+    return [name, comparator check.Color, check.X, check.Y]
+}
+
+SelectCheck(ctrl, row) {
+    global gSettings, gDraft, gGroupIndex, gCheckIndex
+    gCheckIndex := gGroupIndex && row >= 1 && row <= gDraft.Groups[gGroupIndex].Checks.Length ? row : 0
+    check := gCheckIndex ? gDraft.Groups[gGroupIndex].Checks[gCheckIndex] : NewCheck()
+    gSettings["CheckName"].Value := check.Name
+    gSettings["CheckColor"].Value := check.Color
+    gSettings["CheckX"].Value := check.X
+    gSettings["CheckY"].Value := check.Y
+    gSettings["Compare"].Choose(check.Compare = "NE" ? 2 : 1)
+    for name in ["CheckName", "CheckColor", "CheckX", "CheckY", "Compare", "PickCheck", "RemoveCheck"]
+        gSettings[name].Enabled := !!gCheckIndex
+}
+
+ToggleCheck(ctrl, row, checked) {
+    global gDraft, gGroupIndex
+    if !gGroupIndex
+        return
+    group := gDraft.Groups[gGroupIndex]
+    if row >= 1 && row <= group.Checks.Length {
+        group.Checks[row].Enabled := checked
+        RefreshGroupCount()
+    }
+}
+
+EditCheck(*) {
+    global gSettings, gDraft, gGroupIndex, gCheckIndex
+    if !gCheckIndex
+        return
+    check := gDraft.Groups[gGroupIndex].Checks[gCheckIndex]
+    check.Name := gSettings["CheckName"].Value
+    check.Color := gSettings["CheckColor"].Value
+    check.X := gSettings["CheckX"].Value
+    check.Y := gSettings["CheckY"].Value
+    check.Compare := gSettings["Compare"].Value = 2 ? "NE" : "EQ"
+    gSettings["Checks"].Modify(gCheckIndex, "", CheckColumns(check)*)
+}
+
+AddCheck(*) {
+    global gDraft, gGroupIndex, gSettings
+    checks := gDraft.Groups[gGroupIndex].Checks
+    checks.Push(NewCheck())
+    RenderChecks(checks.Length)
+    RefreshGroupCount()
+    gSettings["CheckName"].Focus()
+}
+
+RemoveCheck(*) {
+    global gDraft, gGroupIndex, gCheckIndex
+    removed := gCheckIndex
+    gDraft.Groups[gGroupIndex].Checks.RemoveAt(removed)
+    RenderChecks(removed)
+    RefreshGroupCount()
+}
+
+RefreshGroupCount() {
+    global gSettings, gDraft, gGroupIndex
+    gSettings["Groups"].Modify(gGroupIndex, "Col2", EnabledChecks(gDraft.Groups[gGroupIndex]))
+}
+
+EnabledChecks(group) {
+    count := 0
+    for check in group.Checks
+        count += !!check.Enabled
+    return count
+}
+
+CloseSettings(*) {
+    global gSettings, gDraft, gGroupIndex, gCheckIndex
+    gSettings.Destroy()
+    gSettings := 0
+    gDraft := 0
+    gGroupIndex := 0
+    gCheckIndex := 0
+}
+
+SaveAndCloseSettings(*) {
+    if SaveSettings()
+        CloseSettings()
+}
+
+SaveSettings() {
+    global gSettings, gConfig, gDraft, gConfigFile
+    candidate := CopyConfig(gDraft)
+    for key in ["StartKey", "StopKey", "InvKey"]
+        candidate.%key% := Trim(gSettings[key].Value)
+    if candidate.StartKey = ""
+        return SettingsError("Укажите горячую клавишу запуска ролла.", 2, "StartKey")
+    if candidate.StopKey = ""
+        return SettingsError("Укажите горячую клавишу остановки ролла.", 2, "StopKey")
+    if !GetKeyVK(candidate.InvKey) && !GetKeySC(candidate.InvKey)
+        return SettingsError("Укажите клавишу инвентаря в Noita, например Tab.", 2, "InvKey")
+    if !ReadPointFields("load", &candidateLoad)
+        return SettingsError("Укажите целые X и Y для пикселя загрузки.", 2, "loadX")
+    if !TryParseColor(gSettings["loadColor"].Value, &color)
+        return SettingsError("Введите цвет загрузки в виде 0xRRGGBB, например 0x000000.", 2, "loadColor")
+    candidateLoad.Color := color
+    candidate.Load := candidateLoad
+    for index in [1, 2, 3] {
+        if !ReadPointFields("Click" index, &point)
+            return SettingsError("Укажите целые X и Y для клика " index ".", 2, "Click" index "X")
+        candidate.Clicks[index] := point
+    }
+    for groupIndex, group in candidate.Groups {
+        group.Name := Trim(group.Name)
+        if group.Name = ""
+            return RuleError("Назовите вариант, чтобы его можно было выбрать на главном экране.", groupIndex)
+        for checkIndex, check in group.Checks {
+            check.Name := Trim(check.Name)
+            if check.Name = ""
+                return RuleError("Назовите условие, например «Ускорятиум в колбе».", groupIndex, checkIndex, "CheckName")
+            if !TryParseInteger(check.X, &x) || !TryParseInteger(check.Y, &y)
+                return RuleError("Укажите целые X и Y или снимите пиксель в инвентаре.", groupIndex, checkIndex, "CheckX")
+            if !TryParseColor(check.Color, &color)
+                return RuleError("Введите цвет условия в виде 0xRRGGBB.", groupIndex, checkIndex, "CheckColor")
+            check.X := x
+            check.Y := y
+            check.Color := FormatColor(color)
+        }
     }
 
-    if (prevStart != "")
-        Hotkey(prevStart, "Off")
-    if (prevStop != "")
-        Hotkey(prevStop, "Off")
+    if !IsTargetAvailable(candidate, candidate.Target)
+        candidate.Target := 0
+    if !BindHotkeys(candidate.StartKey, candidate.StopKey)
+        return false
+    try SaveConfig(candidate, gConfigFile)
+    catch as err {
+        BindHotkeys(gConfig.StartKey, gConfig.StopKey)
+        return SettingsError("Не удалось записать настройки.`n" err.Message)
+    }
+    gConfig := candidate
+    RefreshMainTarget()
+    return true
+}
 
+SettingsError(message, tab := 0, field := "") {
+    global gSettings
+    if tab
+        gSettings["Tab"].Choose(tab)
+    if field != ""
+        gSettings[field].Focus()
+    MsgBox(message, "Настройки Noita Reload", "Icon!")
+    return false
+}
+
+RuleError(message, groupIndex, checkIndex := 0, field := "GroupName") {
+    global gSettings
+    gSettings["Tab"].Choose(1)
+    gSettings["Groups"].Modify(groupIndex, "Select Focus Vis")
+    SelectGroup(gSettings["Groups"], groupIndex)
+    if checkIndex {
+        gSettings["Checks"].Modify(checkIndex, "Select Focus Vis")
+        SelectCheck(gSettings["Checks"], checkIndex)
+    }
+    return SettingsError(message, 1, field)
+}
+
+ReadPointFields(key, &point) {
+    global gSettings
+    if !TryParseInteger(gSettings[key "X"].Value, &x) || !TryParseInteger(gSettings[key "Y"].Value, &y)
+        return false
+    point := {X: x, Y: y}
+    return true
+}
+
+BeginPick(kind) {
+    global gPick, gMain, gSettings
+    gPick := kind
+    gSettings.Hide()
+    gMain.Hide()
+    target := kind = "check" ? "пиксель в открытом инвентаре"
+        : kind = "load" ? "пиксель экрана загрузки" : "нужную кнопку меню"
+    ToolTip("Наведите курсор на " target " и нажмите Ctrl+Alt+P`nCtrl+Alt+Esc — отменить захват")
+}
+
+#HotIf gPick
+^!Esc::EndPick()
+#HotIf
+
+CapturePoint() {
+    global gPick, gSettings
+    if !gPick
+        return
     try {
-        Hotkey(startKey, StartHotkeyHandler, "On")
-        Hotkey(stopKey, StopHotkeyHandler, "On")
+        MouseGetPos(&x, &y)
+        if gPick = "check" || gPick = "load"
+            color := FormatColor(ReadPixel(x, y))
+        gSettings[gPick "X"].Value := x
+        gSettings[gPick "Y"].Value := y
+        if IsSet(color)
+            gSettings[gPick "Color"].Value := color
+        if gPick = "check"
+            EditCheck()
+        gSettings["SettingsNote"].Text := "Снято с экрана  ·  X " x "  /  Y " y
+    } catch as err {
+        EndPick()
+        MsgBox("Не удалось снять пиксель.`n" err.Message, "Noita Reload", "Icon!")
+    } finally {
+        if gPick
+            EndPick()
+    }
+}
+
+EndPick() {
+    global gPick, gSettings, gMain
+    gPick := 0
+    ToolTip()
+    gMain.Show("NA")
+    gSettings.Show()
+}
+
+BindHotkeys(startKey, stopKey) {
+    static previousStart := "", previousStop := ""
+    startId := HotkeyIdentity(startKey)
+    stopId := HotkeyIdentity(stopKey)
+    if startId = stopId || HasReservedHotkey(startId) || HasReservedHotkey(stopId) {
+        MsgBox("Назначьте разные клавиши запуска и остановки. Ctrl+Alt+P и Ctrl+Alt+Esc заняты захватом.", "Noita Reload", "Icon!")
+        return false
+    }
+    if previousStart != "" {
+        Hotkey(previousStart, "Off")
+        Hotkey(previousStop, "Off")
+    }
+    try {
+        Hotkey(startKey, StartRoll, "On")
+        Hotkey(stopKey, StopRoll, "On")
     } catch as err {
         try Hotkey(startKey, "Off")
         try Hotkey(stopKey, "Off")
-        if (prevStart != "")
-            Hotkey(prevStart, StartHotkeyHandler, "On")
-        if (prevStop != "")
-            Hotkey(prevStop, StopHotkeyHandler, "On")
-        MsgBox("Не удалось назначить горячие клавиши: " . err.Message)
+        if previousStart != "" {
+            Hotkey(previousStart, StartRoll, "On")
+            Hotkey(previousStop, StopRoll, "On")
+        }
+        MsgBox("Не удалось назначить клавиши запуска и остановки.`n" err.Message, "Noita Reload", "Icon!")
         return false
     }
-
-    prevStart     := startKey
-    prevStop      := stopKey
-    gStartHotkey  := startKey
-    gStopHotkey   := stopKey
+    previousStart := startKey
+    previousStop := stopKey
     return true
 }
 
-StartHotkeyHandler(*) {
-    StartBot()
-}
-
-StopHotkeyHandler(*) {
-    StopBot()
-}
-
-; ==========================
-; ОКНО НАСТРОЕК
-; ==========================
-
-ShowSettingsGui(*) {
-    global gGuiSettings
-
-    ; Пересоздаём окно настроек каждый раз, чтобы не оставлять старые контролы.
-    if IsSet(gGuiSettings) {
-        try gGuiSettings.Destroy()
+HotkeyIdentity(key) {
+    key := StrLower(RegExReplace(key, "^[~*$]+"))
+    if RegExMatch(key, "^([!^+#]+)(.+)$", &match) {
+        keyName := GetKeyName(match[2])
+        modifiers := ""
+        for modifier in ["^", "!", "+", "#"]
+            if InStr(match[1], modifier)
+                modifiers .= modifier
+        return modifiers (keyName != "" ? StrLower(keyName) : match[2])
     }
-    gGuiSettings := ""
-    CreateSettingsGui()
-    FillSettingsFromConfig()
-    gGuiSettings.Show("w664 h574")
+    keyName := GetKeyName(key)
+    return keyName != "" ? StrLower(keyName) : key
 }
 
-CreateSettingsGui() {
-    global gGuiSettings, gCheckCtrls, gRowStartY, gRowHeight
-    global gColEnabled, gColOp, gColName, gColX, gColY, gColColor, gColBtn
-    global gGuiMain
-
-    gGuiSettings := Gui("+Owner" . gGuiMain.Hwnd . " +AlwaysOnTop", "Настройки Noita Reload")
-    gGuiSettings.BackColor := "F4F6FA"
-    gGuiSettings.SetFont("s9 c17233B", "Segoe UI")
-    gGuiSettings.MarginX := 12
-    gGuiSettings.MarginY := 12
-
-    margin := 12
-    groupW := 640
-    gRowHeight := 32
-
-    gGuiSettings.SetFont("s16 Bold c17233B")
-    gGuiSettings.Add("Text", "x12 y12 w630 h30", "Настройки")
-    gGuiSettings.SetFont("s9 Norm c63748A")
-    gGuiSettings.Add("Text", "x13 y43 w625 h19", "Координаты экрана, цвета и условия проверки")
-    gGuiSettings.SetFont("s9 c17233B")
-    tabs := gGuiSettings.Add("Tab3", "x12 y69 w640 h445 vSettingsTab", ["Основные", "Проверки"])
-    tabs.UseTab(1)
-
-    currentY := 110
-
-    ; --- Общие настройки ---
-    gGuiSettings.Add("GroupBox", Format("x{} y{} w{} h100", margin, currentY, groupW), "Общие настройки")
-    lineY := currentY + 25
-    baseX := margin + 14
-    gGuiSettings.Add("Text", Format("x{} y{} w90", baseX, lineY), "Клавиша инв.:")
-    gGuiSettings.Add("Edit", Format("x{} y{} w100 vInvKeyEdit", baseX + 95, lineY - 2), InvKey)
-
-    gGuiSettings.Add("Text", Format("x{} y{} w60 Center", baseX + 220, lineY), "Load X:")
-    gGuiSettings.Add("Edit", Format("x{} y{} w70 vLoadXEdit", baseX + 280, lineY - 2), loadX)
-    gGuiSettings.Add("Text", Format("x{} y{} w60 Center", baseX + 365, lineY), "Load Y:")
-    gGuiSettings.Add("Edit", Format("x{} y{} w70 vLoadYEdit", baseX + 425, lineY - 2), loadY)
-
-    lineY2 := lineY + 28
-    gGuiSettings.Add("Text", Format("x{} y{} w60 Center", baseX, lineY2), "Цвет:")
-    gGuiSettings.Add("Edit", Format("x{} y{} w100 vLoadColorEdit", baseX + 65, lineY2 - 2), Format("0x{:06X}", loadColor & 0xFFFFFF))
-    gGuiSettings.Add("Button", Format("x{} y{} w80", baseX + 170, lineY2 - 3), "Пиксель").OnEvent("Click", (*) => StartPick("load"))
-
-    ; --- Координаты кнопок меню ---
-    currentY += 100 + 12
-    gGuiSettings.Add("GroupBox", Format("x{} y{} w{} h130", margin, currentY, groupW), "Координаты кнопок меню (после Esc)")
-
-    lineY := currentY + 25
-    baseX := margin + 14
-    pickBtnX := margin + groupW - 90
-
-    gGuiSettings.Add("Text", Format("x{} y{} w45", baseX, lineY), "Кн.1:")
-    gGuiSettings.Add("Text", Format("x{} y{} w18", baseX + 50, lineY), "X:")
-    gGuiSettings.Add("Edit", Format("x{} y{} w65 vBtn1X", baseX + 70, lineY - 2), btn1[1])
-    gGuiSettings.Add("Text", Format("x{} y{} w18", baseX + 140, lineY), "Y:")
-    gGuiSettings.Add("Edit", Format("x{} y{} w65 vBtn1Y", baseX + 160, lineY - 2), btn1[2])
-    gGuiSettings.Add("Button", Format("x{} y{} w70", pickBtnX, lineY - 3), "Пиксель").OnEvent("Click", (*) => StartPick("btn1"))
-
-    lineY += 28
-    gGuiSettings.Add("Text", Format("x{} y{} w45", baseX, lineY), "Кн.2:")
-    gGuiSettings.Add("Text", Format("x{} y{} w18", baseX + 50, lineY), "X:")
-    gGuiSettings.Add("Edit", Format("x{} y{} w65 vBtn2X", baseX + 70, lineY - 2), btn2[1])
-    gGuiSettings.Add("Text", Format("x{} y{} w18", baseX + 140, lineY), "Y:")
-    gGuiSettings.Add("Edit", Format("x{} y{} w65 vBtn2Y", baseX + 160, lineY - 2), btn2[2])
-    gGuiSettings.Add("Button", Format("x{} y{} w70", pickBtnX, lineY - 3), "Пиксель").OnEvent("Click", (*) => StartPick("btn2"))
-
-    lineY += 28
-    gGuiSettings.Add("Text", Format("x{} y{} w45", baseX, lineY), "Кн.3:")
-    gGuiSettings.Add("Text", Format("x{} y{} w18", baseX + 50, lineY), "X:")
-    gGuiSettings.Add("Edit", Format("x{} y{} w65 vBtn3X", baseX + 70, lineY - 2), btn3[1])
-    gGuiSettings.Add("Text", Format("x{} y{} w18", baseX + 140, lineY), "Y:")
-    gGuiSettings.Add("Edit", Format("x{} y{} w65 vBtn3Y", baseX + 160, lineY - 2), btn3[2])
-    gGuiSettings.Add("Button", Format("x{} y{} w70", pickBtnX, lineY - 3), "Пиксель").OnEvent("Click", (*) => StartPick("btn3"))
-
-    ; --- Список проверок ---
-    tabs.UseTab(2)
-    checksTop := 110
-
-    ; колонки таблицы
-    gColDrag    := margin + 14
-    gColEnabled := gColDrag + 22
-    gColOp      := gColEnabled + 32
-    gColName    := gColOp + 70
-    gColX       := gColName + 170
-    gColY       := gColX + 75
-    gColColor   := gColY + 75
-    gColBtn     := gColColor + 95
-
-    headerY := checksTop + 22
-    gGuiSettings.Add("GroupBox", Format("x{} y{} w{} h390", margin, checksTop, groupW), "Проверки пикселей")
-    gGuiSettings.Add("Text", Format("x{} y{} w24 Center", gColDrag, headerY), "<>")
-    gGuiSettings.Add("Text", Format("x{} y{} w30 Center", gColEnabled, headerY), "Вкл")
-    gGuiSettings.Add("Text", Format("x{} y{} w60 Center", gColOp, headerY), "И/ИЛИ")
-    gGuiSettings.Add("Text", Format("x{} y{} w160", gColName, headerY), "Имя")
-    gGuiSettings.Add("Text", Format("x{} y{} w60 Center", gColX, headerY), "X")
-    gGuiSettings.Add("Text", Format("x{} y{} w60 Center", gColY, headerY), "Y")
-    gGuiSettings.Add("Text", Format("x{} y{} w80 Center", gColColor, headerY), "Цвет")
-    gGuiSettings.Add("Text", Format("x{} y{} w70 Center", gColBtn, headerY), "Пиксель")
-
-    gCheckCtrls := []   ; очищаем
-
-    gRowStartY := headerY + 30
-    btnY := 527
-
-    btnAdd := gGuiSettings.Add("Button", Format("x{} y{} w135 h26", margin + 8, 480), "Добавить точку")
-    btnAdd.OnEvent("Click", AddCheckRowFromButton)
-
-    tabs.UseTab()
-    btnSave := gGuiSettings.Add("Button", Format("x{} y{} w130 h33", 380, btnY), "Сохранить")
-    btnClose := gGuiSettings.Add("Button", Format("x{} y{} w130 h33", 522, btnY), "Закрыть")
-
-    btnSave.OnEvent("Click", SaveSettingsFromGui)
-    btnClose.OnEvent("Click", (*) => gGuiSettings.Hide())
-
-    gGuiSettings.OnEvent("Close", (*) => gGuiSettings.Hide())
+HasReservedHotkey(key) {
+    return key = "^!p" || key = "^!escape"
 }
 
-FillSettingsFromConfig() {
-    global gGuiSettings, gChecks, gCheckCtrls, MAX_CHECKS
-
-    ; общие настройки
-    if !IsSet(gGuiSettings)
+StartRoll(*) {
+    global gRun, gConfig, gSettings, gMain, gPick, gConfigFile
+    if gRun || gPick
         return
+    if gSettings
+        return SettingsError("Сохраните или закройте настройки перед запуском ролла.")
 
-    gGuiSettings["InvKeyEdit"].Value      := InvKey
-    gGuiSettings["LoadXEdit"].Value       := loadX
-    gGuiSettings["LoadYEdit"].Value       := loadY
-    gGuiSettings["LoadColorEdit"].Value   := Format("0x{:06X}", loadColor & 0xFFFFFF)
-
-    gGuiSettings["Btn1X"].Value := btn1[1]
-    gGuiSettings["Btn1Y"].Value := btn1[2]
-    gGuiSettings["Btn2X"].Value := btn2[1]
-    gGuiSettings["Btn2Y"].Value := btn2[2]
-    gGuiSettings["Btn3X"].Value := btn3[1]
-    gGuiSettings["Btn3Y"].Value := btn3[2]
-    gCheckCtrls := []
-
-    ; пересоздаём строки по текущему gChecks
-    if (gChecks.Length = 0) {
-        AddCheckRow("")
-    } else {
-        for check in gChecks {
-            AddCheckRow(check.Name, check.X, check.Y
-                , Format("0x{:06X}", check.ColorInt & 0xFFFFFF)
-                , check.Enabled, check.Op)
-        }
-    }
-}
-
-AddCheckRowFromButton(*) {
-    AddCheckRow("")
-}
-
-AddCheckRow(name := "", x := "", y := "", color := "0x000000", enabled := true, op := "AND") {
-    global gGuiSettings, gCheckCtrls, MAX_CHECKS, gRowStartY, gRowHeight, gOpGap
-        , gColDrag, gColEnabled, gColOp, gColName, gColX, gColY, gColColor, gColBtn
-
-    if (gCheckCtrls.Length >= MAX_CHECKS) {
-        MsgBox("Достигнуто максимальное число точек: " . MAX_CHECKS)
-        return
-    }
-
-    idx := gCheckCtrls.Length + 1
-    gGuiSettings["SettingsTab"].UseTab(2)
-    yPos := gRowStartY + (idx - 1) * (gRowHeight + gOpGap)
-    opY := yPos - 2
-
-    row := {}
-
-    baseY := yPos + 2
-
-    row.DragCtrl := gGuiSettings.Add("Text"
-        , Format("x{} y{} w22 Center Border +0x200", gColDrag, baseY), "≡")
-    row.DragCtrl.OnEvent("Click"
-        , (ctrl, *) => BeginDragRow(CtrlToRowIndex(ctrl.Hwnd)))
-
-    row.EnabledCtrl := gGuiSettings.Add("Checkbox"
-        , Format("x{} y{} w24 h24", gColEnabled, baseY - 2), "")
-    row.EnabledCtrl.Value := enabled
-
-    row.OpCtrl := gGuiSettings.Add("DropDownList"
-        , Format("x{} y{} w60", gColOp, opY), ["И", "ИЛИ"])
-    row.OpCtrl.Choose(OpIndexFromOp(op))
-    if (idx = 1) {
-        row.OpCtrl.Enabled := false
-        row.OpCtrl.Visible := false
-    }
-
-    row.NameCtrl := gGuiSettings.Add("Edit"
-        , Format("x{} y{} w150", gColName, yPos - 2), name)
-
-    row.XCtrl := gGuiSettings.Add("Edit"
-        , Format("x{} y{} w60", gColX, yPos - 2), x)
-
-    row.YCtrl := gGuiSettings.Add("Edit"
-        , Format("x{} y{} w60", gColY, yPos - 2), y)
-
-    row.ColorCtrl := gGuiSettings.Add("Edit"
-        , Format("x{} y{} w80", gColColor, yPos - 2), color)
-
-    row.PixelBtn := gGuiSettings.Add("Button"
-        , Format("x{} y{} w70", gColBtn, yPos - 2), "Пиксель")
-
-    row.PixelBtn.OnEvent("Click"
-        , (ctrl, *) => StartPick("check", CtrlToRowIndex(ctrl.Hwnd)))
-
-    gCheckCtrls.Push(row)
-
-    gGuiSettings["SettingsTab"].UseTab()
-    RefreshOpControls()
-}
-
-SaveSettingsFromGui(*) {
-    SaveSettings(false)
-}
-
-SaveSettings(quiet := false) {
-    global gGuiSettings, InvKey, loadX, loadY, loadColor
-        , btn1, btn2, btn3, gChecks, gCheckCtrls
-
-    if !IsSet(gGuiSettings)
-        return false
-
-    gGuiSettings.Submit(false)
-    newInvKey := Trim(gGuiSettings["InvKeyEdit"].Value)
-    if (newInvKey = "") {
-        MsgBox("Укажите клавишу инвентаря.")
-        return false
-    }
-
-    coords := Map()
-    for field in ["LoadXEdit", "LoadYEdit", "Btn1X", "Btn1Y", "Btn2X", "Btn2Y", "Btn3X", "Btn3Y"] {
-        if !TryParseInteger(gGuiSettings[field].Value, &number) {
-            MsgBox("Некорректная координата: " . field)
-            return false
-        }
-        coords[field] := number
-    }
-    if !TryParseColor(gGuiSettings["LoadColorEdit"].Value, &newLoadColor) {
-        MsgBox("Цвет загрузки должен состоять из 6 шестнадцатеричных цифр.")
-        return false
-    }
-
-    newChecks := []
-    for row in gCheckCtrls {
-        name  := Trim(row.NameCtrl.Value)
-        xStr  := Trim(row.XCtrl.Value)
-        yStr  := Trim(row.YCtrl.Value)
-        colStr:= Trim(row.ColorCtrl.Value)
-        en    := row.EnabledCtrl.Value
-
-        if (name = "" && xStr = "" && yStr = "")
-            continue
-
-        if !TryParseInteger(xStr, &x) || !TryParseInteger(yStr, &y)
-            || !TryParseColor(colStr, &color) {
-            MsgBox(Format('Проверьте X, Y и цвет точки "{1}".', name))
-            return false
-        }
-
-        check := {
-            Enabled:  en ? true : false,
-            Name:     name,
-            X:        x,
-            Y:        y,
-            ColorInt: color,
-            Op:       newChecks.Length = 0 ? "AND" : OpFromDisplay(row.OpCtrl.Text)
-        }
-        newChecks.Push(check)
-    }
-
-    InvKey := newInvKey
-    loadX := coords["LoadXEdit"]
-    loadY := coords["LoadYEdit"]
-    loadColor := newLoadColor
-    btn1 := [coords["Btn1X"], coords["Btn1Y"]]
-    btn2 := [coords["Btn2X"], coords["Btn2Y"]]
-    btn3 := [coords["Btn3X"], coords["Btn3Y"]]
-    gChecks := newChecks
-
-    try SaveConfigToFile()
+    try groups := BuildRollGroups(gConfig)
     catch as err {
-        MsgBox("Не удалось сохранить настройки: " . err.Message)
-        return false
+        MsgBox(err.Message, "Noita Reload", "Icon!")
+        return
     }
-    if !quiet
-        MsgBox("Настройки сохранены. Точек: " . gChecks.Length)
-    return true
+    if !groups.Length {
+        MsgBox("Выберите цель в списке или отметьте варианты с условиями для поиска через ИЛИ.", "Noita Reload", "Icon!")
+        return
+    }
+
+    game := WinExist("ahk_exe noita.exe")
+    if !game {
+        MsgBox("Откройте Noita и войдите в забег перед запуском ролла.", "Noita Reload", "Icon!")
+        return
+    }
+    try SaveConfig(gConfig, gConfigFile)
+    catch as err {
+        MsgBox("Не удалось записать настройки.`n" err.Message, "Noita Reload", "Icon!")
+        return
+    }
+
+    run := {Window: "ahk_id " game, Stop: false, FocusLost: false, Attempts: 0, Inventory: false}
+    gRun := run
+    SetRunning(true)
+    status := "Ролл остановлен"
+    detail := ""
+    try {
+        WinMinimize("ahk_id " gMain.Hwnd)
+        WinActivate(run.Window)
+        if !WinWaitActive(run.Window, , 2)
+            throw Error("Не удалось переключиться на окно Noita.")
+        while CanContinue(run) {
+            while CanContinue(run) && ReadPixel(gConfig.Load.X, gConfig.Load.Y) = gConfig.Load.Color
+                Sleep(50)
+            if !WaitDuringRoll(run, 500)
+                break
+
+            Send("{" gConfig.InvKey "}")
+            run.Inventory := true
+            if !WaitDuringRoll(run, 300)
+                break
+
+            run.Attempts += 1
+            gMain["Status"].Text := "Ролл идёт · попытка " run.Attempts
+            match := FindMatch(groups, ReadPixel)
+            CloseInventory(run)
+            if !CanContinue(run)
+                break
+            if match {
+                status := "Подходящий забег найден"
+                detail := match.Name " · попытка " run.Attempts
+                break
+            }
+            if !WaitDuringRoll(run, 200) || !RestartGame(run, gConfig.Clicks)
+                break
+        }
+        if run.FocusLost
+            detail := "Noita потеряла фокус · проверено забегов: " run.Attempts
+        else if detail = ""
+            detail := "Проверено забегов: " run.Attempts
+    } catch as err {
+        status := "Ошибка ролла"
+        detail := err.Message
+    } finally {
+        try CloseInventory(run)
+        gRun := 0
+        SetRunning(false)
+        gMain["Status"].Text := status
+        gMain["Result"].Text := detail
+        WinRestore("ahk_id " gMain.Hwnd)
+    }
+}
+
+SetRunning(running) {
+    global gMain
+    for control in ["Start", "Target", "Rules", "General"]
+        gMain[control].Enabled := !running
+    gMain["Stop"].Enabled := running
+    if running {
+        gMain["Status"].Text := "Ожидание Noita"
+        gMain["Result"].Text := ""
+    }
+}
+
+StopRoll(*) {
+    global gRun, gMain
+    if gRun {
+        gRun.Stop := true
+        gMain["Status"].Text := "Остановка ролла"
+    }
+}
+
+CanContinue(run) {
+    if run.Stop
+        return false
+    if WinActive(run.Window)
+        return true
+    run.FocusLost := true
+    return false
+}
+
+WaitDuringRoll(run, ms) {
+    deadline := A_TickCount + ms
+    while CanContinue(run) {
+        remaining := deadline - A_TickCount
+        if remaining <= 0
+            return true
+        Sleep(Min(remaining, 30))
+    }
+    return false
+}
+
+CloseInventory(run) {
+    global gConfig
+    if run.Inventory && WinActive(run.Window) {
+        Send("{" gConfig.InvKey "}")
+        run.Inventory := false
+    }
+}
+
+RestartGame(run, clicks) {
+    Send("{Esc}")
+    delay := 250
+    for point in clicks {
+        if !WaitDuringRoll(run, delay)
+            return false
+        MouseClick("left", point.X, point.Y)
+        delay := 300
+    }
+    return WaitDuringRoll(run, 1300)
+}
+
+IsTargetAvailable(config, index) {
+    return index >= 1 && index <= config.Groups.Length
+        && EnabledChecks(config.Groups[index])
+}
+
+BuildRollGroups(config) {
+    groups := []
+    for index, group in config.Groups {
+        if config.Target ? config.Target != index : !group.Enabled
+            continue
+        checks := []
+        for check in group.Checks {
+            if !check.Enabled
+                continue
+            if !TryParseInteger(check.X, &x) || !TryParseInteger(check.Y, &y) || !TryParseColor(check.Color, &color)
+                throw Error("Проверьте условие «" check.Name "» в варианте «" group.Name "».")
+            checks.Push({X: x, Y: y, Color: color, Compare: check.Compare})
+        }
+        if checks.Length
+            groups.Push({Name: group.Name, Checks: checks})
+    }
+    return groups
+}
+
+FindMatch(groups, getPixel) {
+    colors := Map()
+    for group in groups {
+        passed := true
+        for check in group.Checks {
+            key := check.X ":" check.Y
+            if !colors.Has(key)
+                colors[key] := getPixel.Call(check.X, check.Y)
+            if (colors[key] = check.Color) != (check.Compare = "EQ") {
+                passed := false
+                break
+            }
+        }
+        if passed && group.Checks.Length
+            return group
+    }
+    return 0
+}
+
+ReadPixel(x, y) {
+    return Integer(PixelGetColor(x, y))
 }
 
 TryParseInteger(value, &number) {
@@ -486,484 +761,153 @@ TryParseColor(value, &number) {
     value := Trim(String(value))
     if !RegExMatch(value, "i)^(?:0x)?[0-9a-f]{6}$")
         return false
-    number := ColorStringToInt(value)
+    number := Integer(SubStr(value, 1, 2) = "0x" ? value : "0x" value)
     return true
 }
 
-ColorStringToInt(str, default := 0x000000) {
-    str := Trim(str)
-    if (str = "")
-        return default
-    if !(SubStr(str, 1, 2) = "0x" || SubStr(str, 1, 2) = "0X")
-        str := "0x" . str
-    try
-        return Integer(str)
-    catch
-        return default
+FormatColor(color) {
+    return Format("0x{:06X}", color)
 }
 
-ParseIntSafe(val, fallback := 0) {
-    if !IsSet(val)
-        return fallback
-    try
-        val := Trim(String(val))
-    catch
-        return fallback
-    if (val = "")
-        return fallback
-    try
-        return Integer(val)
-    catch
-        return fallback
+NewGroup(name, enabled := true) {
+    return {Name: name, Enabled: enabled, Checks: []}
 }
 
-GetPixelRGB(x, y) {
-    return PixelGetColor(x, y, "RGB")
+NewCheck() {
+    return {Name: "", X: "", Y: "", Color: "", Compare: "EQ", Enabled: true}
 }
 
-NormalizeOp(op) {
-    op := StrUpper(Trim(op))
-    return (op = "OR" || op = "ИЛИ") ? "OR" : "AND"
+CopyGroupData(group) {
+    copy := NewGroup(group.Name, group.Enabled)
+    for check in group.Checks
+        copy.Checks.Push(check.Clone())
+    return copy
 }
 
-OpToDisplay(op) {
-    return NormalizeOp(op) = "OR" ? "ИЛИ" : "И"
+CopyConfig(config) {
+    copy := config.Clone()
+    copy.Groups := []
+    for group in config.Groups
+        copy.Groups.Push(CopyGroupData(group))
+    copy.Clicks := config.Clicks.Clone()
+    return copy
 }
 
-OpFromDisplay(display) {
-    return NormalizeOp(display)
-}
-
-OpIndexFromOp(op) {
-    return NormalizeOp(op) = "OR" ? 2 : 1
-}
-
-CtrlToRowIndex(hwnd) {
-    global gCheckCtrls
-    idx := 0
-    for row in gCheckCtrls {
-        idx++
-        if (row.DragCtrl.Hwnd = hwnd
-            || row.EnabledCtrl.Hwnd = hwnd
-            || row.OpCtrl.Hwnd = hwnd
-            || row.NameCtrl.Hwnd = hwnd
-            || row.XCtrl.Hwnd = hwnd
-            || row.YCtrl.Hwnd = hwnd
-            || row.ColorCtrl.Hwnd = hwnd
-            || row.PixelBtn.Hwnd = hwnd) {
-            return idx
-        }
+LoadConfig(path) {
+    config := {
+        StartKey: "F6", StopKey: "F7", InvKey: "Tab", Target: 0, Groups: [],
+        Load: {X: 50, Y: 500, Color: 0x000000},
+        Clicks: [{X: 957, Y: 728}, {X: 656, Y: 374}, {X: 920, Y: 547}]
     }
-    return 0
+    if !FileExist(path)
+        return config
+    config.StartKey := IniRead(path, "General", "StartHotkey", config.StartKey)
+    config.StopKey := IniRead(path, "General", "StopHotkey", config.StopKey)
+    config.InvKey := IniRead(path, "General", "InvKey", config.InvKey)
+    config.Load.X := ReadIniInt(path, "General", "LoadX", config.Load.X)
+    config.Load.Y := ReadIniInt(path, "General", "LoadY", config.Load.Y)
+    if TryParseColor(IniRead(path, "General", "LoadColor", ""), &color)
+        config.Load.Color := color
+    for index, point in config.Clicks {
+        point.X := ReadIniInt(path, "Buttons", "Btn" index "X", point.X)
+        point.Y := ReadIniInt(path, "Buttons", "Btn" index "Y", point.Y)
+    }
+
+    if IniRead(path, "Roll", "Count", "") = "" {
+        config.Groups := ReadLegacyGroups(path)
+        return config
+    }
+    config.Target := ReadIniInt(path, "Roll", "Target")
+    Loop ReadIniInt(path, "Roll", "Count") {
+        section := "Variant" A_Index
+        group := NewGroup(IniRead(path, section, "Name", "Вариант " A_Index), ReadIniInt(path, section, "Enabled", 1))
+        Loop ReadIniInt(path, section, "Count")
+            group.Checks.Push(ReadIniCheck(path, section "Check" A_Index))
+        config.Groups.Push(group)
+    }
+    return config
 }
 
-RefreshOpControls() {
-    global gCheckCtrls
-    idx := 0
-    for row in gCheckCtrls {
-        idx++
-        if (idx = 1) {
-            try {
-                row.OpCtrl.Enabled := false
-                row.OpCtrl.Visible := false
-            }
-        } else {
-            try {
-                row.OpCtrl.Enabled := true
-                row.OpCtrl.Visible := true
-            }
-        }
+ReadIniInt(path, section, key, fallback := 0) {
+    return TryParseInteger(IniRead(path, section, key, fallback), &number) ? number : fallback
+}
+
+ReadIniCheck(path, section) {
+    return {
+        Name: IniRead(path, section, "Name", ""),
+        X: IniRead(path, section, "X", ""),
+        Y: IniRead(path, section, "Y", ""),
+        Color: IniRead(path, section, "Color", "0x000000"),
+        Compare: IniRead(path, section, "Compare", "EQ") = "NE" ? "NE" : "EQ",
+        Enabled: ReadIniInt(path, section, "Enabled", 1)
     }
 }
 
-SwapRowValues(idxA, idxB) {
-    global gCheckCtrls
-    if (idxA = idxB)
-        return
-    rowA := gCheckCtrls[idxA]
-    rowB := gCheckCtrls[idxB]
-
-    tmp := rowA.EnabledCtrl.Value
-    rowA.EnabledCtrl.Value := rowB.EnabledCtrl.Value
-    rowB.EnabledCtrl.Value := tmp
-
-    tmp := rowA.OpCtrl.Value
-    rowA.OpCtrl.Value := rowB.OpCtrl.Value
-    rowB.OpCtrl.Value := tmp
-
-    tmp := rowA.NameCtrl.Value
-    rowA.NameCtrl.Value := rowB.NameCtrl.Value
-    rowB.NameCtrl.Value := tmp
-
-    tmp := rowA.XCtrl.Value
-    rowA.XCtrl.Value := rowB.XCtrl.Value
-    rowB.XCtrl.Value := tmp
-
-    tmp := rowA.YCtrl.Value
-    rowA.YCtrl.Value := rowB.YCtrl.Value
-    rowB.YCtrl.Value := tmp
-
-    tmp := rowA.ColorCtrl.Value
-    rowA.ColorCtrl.Value := rowB.ColorCtrl.Value
-    rowB.ColorCtrl.Value := tmp
-}
-
-BeginDragRow(idx) {
-    global gCheckCtrls
-    if (idx <= 0 || idx > gCheckCtrls.Length)
-        return
-
-    ToolTip("Перетащи строку вверх/вниз для изменения порядка")
-    target := idx
-
-    while GetKeyState("LButton", "P") {
-        MouseGetPos(, , , &ctrlHwnd, 2)
-        newIdx := CtrlToRowIndex(ctrlHwnd)
-        if (newIdx && newIdx != target)
-            target := newIdx
-        Sleep(20)
-    }
-
-    ToolTip("")
-
-    if (target != idx) {
-        SwapRowValues(idx, target)
-        RefreshOpControls()
-    }
-}
-
-DragLButtonDown(wParam, lParam, msg, hwnd) {
-    global gCheckCtrls
-    MouseGetPos(, , , &ctrlHwnd, 2)
-    idx := CtrlToRowIndex(ctrlHwnd)
-    if (!idx)
-        return
-    row := gCheckCtrls[idx]
-    if (row.HasOwnProp("DragCtrl") && row.DragCtrl.Hwnd = ctrlHwnd)
-        BeginDragRow(idx)
-}
-
-; ==========================
-; ОСНОВНОЙ БОТ
-; ==========================
-
-StartBot() {
-    global gIsBotRunning, gChecks, gGuiMain, gGuiSettings, gStartHotkey, gStopHotkey
-    global InvKey, loadX, loadY, loadColor
-
-    if (gIsBotRunning)
-        return
-
-    ; на всякий случай сохраняем настройки, если окно настроек открыто
-    if IsSet(gGuiSettings) && IsWindowVisible(gGuiSettings)
-        if !SaveSettings(true)
-            return
-
-    activeCount := 0
-    for check in gChecks
-        if check.Enabled
-            activeCount++
-    if (activeCount = 0) {
-        MsgBox("Включите хотя бы одну проверку в настройках.")
-        return
-    }
-
-    gameWindow := WinExist("ahk_exe noita.exe")
-    if !gameWindow {
-        MsgBox("Запустите Noita перед началом проверки.")
-        return
-    }
-
-    if IsSet(gGuiSettings)
-        gGuiSettings.Hide()
-    WinMinimize("ahk_id " . gGuiMain.Hwnd)
-    WinActivate("ahk_id " . gameWindow)
-    if !WinWaitActive("ahk_id " . gameWindow, , 2) {
-        WinRestore("ahk_id " . gGuiMain.Hwnd)
-        MsgBox("Не удалось переключиться на окно Noita.")
-        return
-    }
-
-    gIsBotRunning := true
-    UpdateStatus("Работает (Start: " . gStartHotkey . ", Stop: " . gStopHotkey . ")")
-    completed := false
-
-    Loop {
-        if !gIsBotRunning
-            break
-
-        ; 1. ждём чёрный экран загрузки
-        while (GetPixelRGB(loadX, loadY) = loadColor) {
-            if !WaitOrStop(50)
-                break 2
-        }
-
-        if !gIsBotRunning
-            break
-
-        ; 2. небольшая задержка после исчезновения чёрного
-        if !WaitOrStop(500)
-            break
-
-        ; 3. открываем инвентарь
-        Send("{" . InvKey . "}")
-        if !WaitOrStop(300)
-            break
-
-        ; 4. проверяем все точки
-        if AllChecksPass() {
-            Send("{" . InvKey . "}")
-            WaitOrStop(200)
-            gIsBotRunning := false
-            completed := true
-            WinRestore("ahk_id " . gGuiMain.Hwnd)
-            UpdateStatus("Условия выполнены")
-            MsgBox("Все условия выполнены. Скрипт остановлен.")
-            break
-        }
-
-        ; 5. закрываем инвентарь и рестартуем
-        Send("{" . InvKey . "}")
-        if !WaitOrStop(200)
-            break
-
-        if !RestartRun()
-            break
-        if !WaitOrStop(1000)
-            break
-    }
-
-    if !completed {
-        WinRestore("ahk_id " . gGuiMain.Hwnd)
-        UpdateStatus("Остановлен")
-    }
-}
-
-StopBot() {
-    global gIsBotRunning
-    gIsBotRunning := false
-    UpdateStatus("Остановлен")
-}
-
-RestartRun() {
-    global btn1, btn2, btn3
-
-    Send("{Esc}")
-    if !WaitOrStop(250)
-        return false
-
-    MouseClick("left", btn1[1], btn1[2])
-    if !WaitOrStop(300)
-        return false
-
-    MouseClick("left", btn2[1], btn2[2])
-    if !WaitOrStop(300)
-        return false
-
-    MouseClick("left", btn3[1], btn3[2])
-    return WaitOrStop(300)
-}
-
-AllChecksPass() {
-    global gChecks
-
-    activeFound := false
-    resultSet := false
-    res := true
-
-    for check in gChecks {
-        if !check.Enabled
+ReadLegacyGroups(path) {
+    active := []
+    disabled := []
+    Loop ReadIniInt(path, "Checks", "Count") {
+        section := "Check" A_Index
+        check := ReadIniCheck(path, section)
+        if !TryParseInteger(check.X, &x) || !TryParseInteger(check.Y, &y)
             continue
-
-        activeFound := true
-        col := GetPixelRGB(check.X, check.Y)
-        ok := (col = check.ColorInt)
-
-        if !resultSet {
-            res := ok
-            resultSet := true
+        if Trim(check.Name) = ""
+            check.Name := "Пиксель " A_Index
+        if !TryParseColor(check.Color, &color)
+            check.Color := "0x000000"
+        op := Trim(IniRead(path, section, "Op", "AND"))
+        if !check.Enabled {
+            check.Enabled := true
+            group := NewGroup(check.Name, false)
+            group.Checks.Push(check)
+            disabled.Push(group)
+        } else if !active.Length || op = "OR" || op = "ИЛИ" {
+            group := NewGroup(check.Name)
+            group.Checks.Push(check)
+            active.Push(group)
         } else {
-            op := NormalizeOp(check.Op)
-            if (op = "OR")
-                res := res || ok
-            else
-                res := res && ok
+            ; The legacy evaluator folded from the left: (A OR B) AND C becomes
+            ; (A AND C) OR (B AND C), keeping the old stop behavior at migration.
+            for group in active
+                group.Checks.Push(check.Clone())
         }
     }
-
-    if !activeFound
-        return false
-
-    return res
+    for group in active
+        if group.Checks.Length > 1
+            group.Name .= " + " (group.Checks.Length - 1)
+    for group in disabled
+        active.Push(group)
+    return active
 }
 
-IsWindowVisible(guiObj) {
-    try return DllCall("IsWindowVisible", "ptr", guiObj.Hwnd, "int")
-    catch
-        return false
-}
-
-WaitOrStop(ms) {
-    global gIsBotRunning
-    step := 30
-    elapsed := 0
-    while (elapsed < ms) {
-        if !gIsBotRunning
-            return false
-        sleepDur := (ms - elapsed > step) ? step : (ms - elapsed)
-        Sleep(sleepDur)
-        elapsed += sleepDur
+SaveConfig(config, path) {
+    text := "[General]`r`nStartHotkey=" config.StartKey "`r`nStopHotkey=" config.StopKey
+        . "`r`nInvKey=" config.InvKey "`r`nLoadX=" config.Load.X "`r`nLoadY=" config.Load.Y
+        . "`r`nLoadColor=" FormatColor(config.Load.Color) "`r`n`r`n[Buttons]`r`n"
+    for index, point in config.Clicks
+        text .= "Btn" index "X=" point.X "`r`nBtn" index "Y=" point.Y "`r`n"
+    text .= "`r`n[Roll]`r`nCount=" config.Groups.Length "`r`nTarget=" config.Target "`r`n"
+    for index, group in config.Groups {
+        section := "Variant" index
+        text .= "`r`n[" section "]`r`n" Format('Name="{1}"', group.Name) "`r`nEnabled=" (!!group.Enabled)
+            . "`r`nCount=" group.Checks.Length "`r`n"
+        for checkIndex, check in group.Checks {
+            text .= "`r`n[" section "Check" checkIndex "]`r`n" Format('Name="{1}"', check.Name)
+                . "`r`nEnabled=" (!!check.Enabled)
+                . "`r`nX=" check.X "`r`nY=" check.Y "`r`nColor=" check.Color "`r`nCompare=" check.Compare "`r`n"
+        }
     }
-    return gIsBotRunning
-}
-
-LoadConfigFromFile() {
-    global gConfigFile, gStartHotkey, gStopHotkey, InvKey, loadX, loadY, loadColor
-        , btn1, btn2, btn3, gChecks, MAX_CHECKS
-
-    if !FileExist(gConfigFile)
-        return
-
+    temporary := path "." DllCall("GetCurrentProcessId", "uint") ".tmp"
     try {
-        gStartHotkey := IniRead(gConfigFile, "General", "StartHotkey", gStartHotkey)
-        gStopHotkey  := IniRead(gConfigFile, "General", "StopHotkey", gStopHotkey)
-        InvKey       := IniRead(gConfigFile, "General", "InvKey", InvKey)
-        loadX        := ParseIntSafe(IniRead(gConfigFile, "General", "LoadX", loadX), loadX)
-        loadY        := ParseIntSafe(IniRead(gConfigFile, "General", "LoadY", loadY), loadY)
-        loadColorStr := IniRead(gConfigFile, "General", "LoadColor", Format("0x{:06X}", loadColor & 0xFFFFFF))
-        loadColor    := ColorStringToInt(loadColorStr, loadColor)
-
-        btn1[1] := ParseIntSafe(IniRead(gConfigFile, "Buttons", "Btn1X", btn1[1]), btn1[1])
-        btn1[2] := ParseIntSafe(IniRead(gConfigFile, "Buttons", "Btn1Y", btn1[2]), btn1[2])
-        btn2[1] := ParseIntSafe(IniRead(gConfigFile, "Buttons", "Btn2X", btn2[1]), btn2[1])
-        btn2[2] := ParseIntSafe(IniRead(gConfigFile, "Buttons", "Btn2Y", btn2[2]), btn2[2])
-        btn3[1] := ParseIntSafe(IniRead(gConfigFile, "Buttons", "Btn3X", btn3[1]), btn3[1])
-        btn3[2] := ParseIntSafe(IniRead(gConfigFile, "Buttons", "Btn3Y", btn3[2]), btn3[2])
-
-        gChecks := []
-        cnt := ParseIntSafe(IniRead(gConfigFile, "Checks", "Count", 0), 0)
-        if (cnt > MAX_CHECKS)
-            cnt := MAX_CHECKS
-
-        Loop cnt {
-            idx := A_Index
-            sec := "Check" . idx
-            name := IniRead(gConfigFile, sec, "Name", "")
-            xVal := IniRead(gConfigFile, sec, "X", "")
-            yVal := IniRead(gConfigFile, sec, "Y", "")
-            col  := IniRead(gConfigFile, sec, "Color", "")
-            en   := ParseIntSafe(IniRead(gConfigFile, sec, "Enabled", 1), 1)
-            opVal:= NormalizeOp(IniRead(gConfigFile, sec, "Op", "AND"))
-            if (name = "" && xVal = "" && yVal = "")
-                continue
-            x := ParseIntSafe(xVal, "")
-            y := ParseIntSafe(yVal, "")
-            if (x = "" || y = "")
-                continue
-            check := {
-                Enabled:  en ? true : false,
-                Name:     name,
-                X:        x,
-                Y:        y,
-                ColorInt: ColorStringToInt(col, 0x000000),
-                Op:       opVal
-            }
-            gChecks.Push(check)
-        }
-    } catch {
-        ; если не удалось прочитать, просто оставим значения по умолчанию
+        file := FileOpen(temporary, "w", "UTF-16")
+        if file.Write(text) != StrPut(text, "UTF-16") - 2
+            throw Error("Не удалось полностью записать файл.")
+        file.Close()
+        FileMove(temporary, path, true)
+    } finally {
+        if IsSet(file)
+            file.Close()
+        if FileExist(temporary)
+            try FileDelete(temporary)
     }
-}
-
-SaveConfigToFile() {
-    global gConfigFile, gStartHotkey, gStopHotkey, InvKey, loadX, loadY, loadColor
-        , btn1, btn2, btn3, gChecks
-
-    IniWrite(gStartHotkey, gConfigFile, "General", "StartHotkey")
-    IniWrite(gStopHotkey,  gConfigFile, "General", "StopHotkey")
-    IniWrite(InvKey,       gConfigFile, "General", "InvKey")
-    IniWrite(loadX,        gConfigFile, "General", "LoadX")
-    IniWrite(loadY,        gConfigFile, "General", "LoadY")
-    IniWrite(Format("0x{:06X}", loadColor & 0xFFFFFF), gConfigFile, "General", "LoadColor")
-
-    IniWrite(btn1[1], gConfigFile, "Buttons", "Btn1X")
-    IniWrite(btn1[2], gConfigFile, "Buttons", "Btn1Y")
-    IniWrite(btn2[1], gConfigFile, "Buttons", "Btn2X")
-    IniWrite(btn2[2], gConfigFile, "Buttons", "Btn2Y")
-    IniWrite(btn3[1], gConfigFile, "Buttons", "Btn3X")
-    IniWrite(btn3[2], gConfigFile, "Buttons", "Btn3Y")
-
-    IniWrite(gChecks.Length, gConfigFile, "Checks", "Count")
-
-    idx := 0
-    for check in gChecks {
-        idx++
-        sec := "Check" . idx
-        IniWrite(check.Enabled ? 1 : 0, gConfigFile, sec, "Enabled")
-        IniWrite(check.Name, gConfigFile, sec, "Name")
-        IniWrite(check.X, gConfigFile, sec, "X")
-        IniWrite(check.Y, gConfigFile, sec, "Y")
-        IniWrite(Format("0x{:06X}", check.ColorInt & 0xFFFFFF), gConfigFile, sec, "Color")
-        IniWrite(NormalizeOp(check.HasOwnProp("Op") ? check.Op : "AND"), gConfigFile, sec, "Op")
-    }
-}
-
-; ==========================
-; КАСТОМНЫЙ ПОИСК ПИКСЕЛЯ
-; ==========================
-
-StartPick(kind, idx := 0) {
-    global gPickTarget
-    gPickTarget.Kind := kind
-    gPickTarget.Index := idx
-    ToolTip("Наведи мышь на нужный пиксель и нажми Ctrl+Alt+P")
-}
-
-CapturePixel() {
-    global gPickTarget, gCheckCtrls, gGuiSettings
-
-    if (gPickTarget.Kind = "")
-        return
-
-    MouseGetPos(&mx, &my)
-    col := GetPixelRGB(mx, my)
-
-    switch gPickTarget.Kind {
-        case "check":
-            if (gPickTarget.Index = 0 || gPickTarget.Index > gCheckCtrls.Length)
-                return ResetPick()
-            row := gCheckCtrls[gPickTarget.Index]
-            row.XCtrl.Value     := mx
-            row.YCtrl.Value     := my
-            row.ColorCtrl.Value := Format("0x{:06X}", col & 0xFFFFFF)
-        case "load":
-            try {
-                gGuiSettings["LoadXEdit"].Value := mx
-                gGuiSettings["LoadYEdit"].Value := my
-                gGuiSettings["LoadColorEdit"].Value := Format("0x{:06X}", col & 0xFFFFFF)
-            }
-        case "btn1":
-            try {
-                gGuiSettings["Btn1X"].Value := mx
-                gGuiSettings["Btn1Y"].Value := my
-            }
-        case "btn2":
-            try {
-                gGuiSettings["Btn2X"].Value := mx
-                gGuiSettings["Btn2Y"].Value := my
-            }
-        case "btn3":
-            try {
-                gGuiSettings["Btn3X"].Value := mx
-                gGuiSettings["Btn3Y"].Value := my
-            }
-    }
-
-    ResetPick()
-}
-
-ResetPick() {
-    global gPickTarget
-    gPickTarget := {Kind: "", Index: 0}
-    ToolTip("")
 }

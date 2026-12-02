@@ -1,65 +1,54 @@
-# Noita Reload Helper (English)
-- AutoHotkey v2 script (and compiled `.exe`) that auto-restarts Noita runs until your wand/loadout matches a set of pixel checks.
-- GUI shows start/stop hotkeys, lets you edit checks, capture pixels with `Ctrl+Alt+P`, and saves settings to `noita_reload.ini`.
-- Works with the bundled `noita reload.ahk` or the ready-made `releases/noita reload.exe`.
+# Noita Reload
 
-## Requirements
-- Windows.
-- Either AutoHotkey v2 installed (to run `noita reload.ahk`) or use the compiled `.exe` from `releases/`.
+Noita Reload перезапускает забеги Noita, пока в стартовом инвентаре не совпадут заданные условия. Можно искать конкретный предмет или несколько сочетаний посохов, заклинаний и зелий.
 
-## Setup
-1. Put `noita reload.ahk` (or `releases/noita reload.exe`) and `noita_reload.ini` in the same folder.
-2. If using the script, install AutoHotkey v2 and launch the `.ahk`. If using the compiled version, just run the `.exe`.
+**[Скачать Noita Reload для Windows x64](https://github.com/toxonpf/noita-reload/releases/latest/download/Noita-Reload-Windows-x64.zip)** · [Релизы](https://github.com/toxonpf/noita-reload/releases) · [English](#english)
 
-## Usage
-- Main window:
-  - `Start`/`Stop` hotkeys default to `F6`/`F7`; you can change them in the fields.
-  - `Ctrl+Alt+P` captures the pixel under the cursor for whichever field is currently waiting for a pick.
-- Settings window (`Настройки...`):
-  - Set inventory key, loading screen pixel coordinates/color (`Load X/Y`, `Load Color`).
-  - Set menu button coordinates (used to restart a run after pressing `Esc`).
-  - Add up to 10 pixel checks with names, X/Y, expected color, enable/disable, and AND/OR logic. Drag the `<>` handle to reorder.
-- Bot flow:
-  1) Waits for the black loading pixel to disappear.
-  2) Opens inventory, reads all active checks.
-  3) If checks pass (respecting AND/OR), closes inventory, notifies, and stops.
-  4) Otherwise closes inventory, presses the three menu buttons, and repeats.
-- Configuration is auto-saved to `noita_reload.ini` when you click `Сохранить` or start the bot from the GUI.
+## Первый запуск
 
-## Notes
-- Keep the script and Noita at the same privilege level (both normal user is usually fine).
-- If colors drift due to shaders/filters, recapture pixels in-game with `Ctrl+Alt+P`.
+1. Распакуйте архив и откройте `noita reload.exe`. Файл `noita_reload.ini` должен лежать рядом с ним.
+2. В **Основных настройках** проверьте клавишу инвентаря и задайте точки для вашего разрешения. Кнопки **Снять пиксель** и **Снять точку** прячут окно настроек, чтобы вы могли навести курсор в игре и нажать `Ctrl+Alt+P`.
+3. В **Условиях ролла** добавьте именованный вариант. Для каждого условия откройте инвентарь, снимите нужный пиксель и выберите, должен ли его цвет **совпадать** или **отличаться**.
+4. Сохраните настройки и выберите цель в **Что ролить**. Войдите в забег с закрытым инвентарём и нажмите `F6`.
 
----
+### Что задают основные настройки
 
-# Noita Reload Helper (Русский)
-- Скрипт AutoHotkey v2 (и готовый `.exe`), который перезапускает забеги Noita, пока набор пиксельных проверок для посохов/слотов не выполнится.
-- Есть GUI: горячие клавиши старт/стоп, редактирование проверок, захват пикселя `Ctrl+Alt+P`, авто-сохранение настроек в `noita_reload.ini`.
-- Работает как через `noita reload.ahk`, так и через готовый `releases/noita reload.exe`.
+| Раздел | Назначение |
+| --- | --- |
+| Клавиши | Запуск и остановка ролла, а также клавиша, которой Noita открывает и закрывает инвентарь |
+| Ожидание загрузки | Пиксель экрана загрузки. Пока его цвет совпадает с сохранённым, ролл ждёт |
+| Клики для нового забега | После `Esc` скрипт кликает по трём заданным точкам: «Новая игра», запуск нужного режима, подтверждение |
 
-## Требования
-- Windows.
-- Либо установленный AutoHotkey v2 (для `.ahk`), либо используйте готовый `.exe` из `releases/`.
+Все точки задаются в координатах экрана. Если поменялось разрешение, положение окна или масштаб интерфейса Noita, снимите точки заново.
 
-## Установка
-1. Поместите `noita reload.ahk` (или `releases/noita reload.exe`) и `noita_reload.ini` в одну папку.
-2. Для скрипта установите AutoHotkey v2 и запустите `.ahk`. Для готовой сборки просто откройте `.exe`.
+## Как задать цель
 
-## Использование
-- Главное окно:
-  - Горячие клавиши по умолчанию `F6`/`F7`; можно изменить в полях.
-  - `Ctrl+Alt+P` захватывает пиксель под курсором для текущего поля выбора.
-- Окно настроек (`Настройки...`):
-  - Клавиша инвентаря, координаты/цвет пикселя загрузки (`Load X/Y`, `Load Color`).
-  - Координаты трёх кнопок меню (после `Esc`) для рестарта забега.
-  - До 10 проверок: имя, X/Y, ожидаемый цвет, включено/выключено, логика И/ИЛИ; строки можно перетаскивать за `<>`.
-- Работа бота:
-  1) Ждёт, пока пропадёт чёрный экран загрузки.
-  2) Открывает инвентарь и проверяет все активные точки.
-  3) Если условия выполнены (с учётом И/ИЛИ), закрывает инвентарь, сообщает и останавливается.
-  4) Иначе закрывает инвентарь, нажимает три кнопки меню и повторяет цикл.
-- Настройки сохраняются в `noita_reload.ini` при нажатии `Сохранить` или запуске бота из GUI.
+- **И** внутри варианта. Должны пройти все условия, отмеченные справа.
+- **ИЛИ** между вариантами. В режиме **Любой вариант с галочкой** подходит любой вариант, отмеченный слева.
+- **Одна цель**. Выберите вариант по имени в главном окне. Его можно запустить отдельно, даже если он исключён из общего поиска.
 
-## Примечания
-- Запускайте скрипт и игру с одинаковыми правами (обычно достаточно без администратора).
-- Если цвет пикселя «уплывает» из-за фильтров/шейдеров, перехватите его заново `Ctrl+Alt+P`.
+Например, для запроса **(ускорятиум И ракета) ИЛИ динамит** создайте два варианта. В «Ускорятиум и ракета» добавьте две проверки, в «Динамит» — одну. Отметьте оба варианта слева и выберите **Любой вариант с галочкой**. При совпадении главное окно покажет название варианта и номер попытки.
+
+## Клавиши
+
+| Клавиша | Действие |
+| --- | --- |
+| `F6` | Запустить ролл |
+| `F7` | Остановить ролл |
+| `Ctrl+Alt+P` | Снять пиксель или точку после выбора поля захвата |
+| `Ctrl+Alt+Esc` | Отменить захват |
+
+## Обновление и запуск из исходников
+
+При обновлении замените exe и оставьте рядом свой `noita_reload.ini`. Ранее включённые проверки сохраняют прежнее условие остановки. Выключенные проверки станут отдельными вариантами вне общего поиска. Настройки записываются при сохранении и запуске ролла.
+
+Для запуска из исходников нужен AutoHotkey v2. Откройте [noita reload.ahk](./noita%20reload.ahk), положив рядом `noita_reload.ini`. Готовый exe запускается без установки AutoHotkey.
+
+## English
+
+Noita Reload restarts runs until Noita’s starting inventory matches your pixel checks. Extract the Windows x64 ZIP and run `noita reload.exe` with `noita_reload.ini` beside it. [Download the latest release](https://github.com/toxonpf/noita-reload/releases/latest)
+
+- **Основные настройки** configures hotkeys, the loading-screen pixel, and the three clicks after Esc.
+- **Условия ролла** edits named variants. Checked conditions within a variant use **AND**. The combined search uses **OR** across checked variants.
+- **Что ролить** selects one named variant or any checked variant. Press `F6` to start from a run with the inventory closed, and `F7` to stop. Press `Ctrl+Alt+P` when capturing a point.
+- To upgrade, keep your existing INI beside the new executable. Its enabled checks retain their previous stop logic.
