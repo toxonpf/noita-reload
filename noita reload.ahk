@@ -166,24 +166,25 @@ CreateRulesTab() {
 }
 
 GroupMenu(ctrl, row, *) {
+    global gSettings
     if !row
         return
     ctrl.Modify(row, "Select Focus Vis")
     SelectGroup(ctrl, row)
-    menu := Menu()
-    menu.Add("Переименовать", (*) => gSettings["GroupName"].Focus())
-    menu.Add("Дублировать", CopyGroup)
-    menu.Add("Удалить вариант", RemoveGroup)
-    menu.Show()
+    actions := Menu()
+    actions.Add("Переименовать", (*) => gSettings["GroupName"].Focus())
+    actions.Add("Дублировать", CopyGroup)
+    actions.Add("Удалить вариант", RemoveGroup)
+    actions.Show()
 }
 
 ConditionMenu(ctrl, row, *) {
     if !row
         return
-    menu := Menu()
-    menu.Add("Изменить", (*) => OpenCondition(row))
-    menu.Add("Удалить условие", (*) => RemoveCheck(row))
-    menu.Show()
+    actions := Menu()
+    actions.Add("Изменить", (*) => OpenCondition(row))
+    actions.Add("Удалить условие", (*) => RemoveCheck(row))
+    actions.Show()
 }
 
 CreateGeneralTab() {
