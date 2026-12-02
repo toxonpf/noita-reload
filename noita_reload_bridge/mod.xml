@@ -1,0 +1,5 @@
+<Mod
+    name="Noita Reload Bridge"
+    description="Shares inventory and treasure chests in the camera frame with Noita Reload."
+    request_no_api_restrictions="1"
+/>
