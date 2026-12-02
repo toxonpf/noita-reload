@@ -1,12 +1,13 @@
 ﻿#Requires AutoHotkey v2.0
 #SingleInstance Ignore
+#Include %A_ScriptDir%\noita_screen.ahk
 
 global gConfigFile := A_ScriptDir "\noita_reload.ini"
 global gConfig := LoadConfig(gConfigFile)
 global gMain := 0, gSettings := 0, gDraft := 0
 global gGroupIndex := 0, gCondition := 0
 global gTargetOptions := [], gPick := 0, gRun := 0
-global gBridgePrefix := A_Temp "\noita-reload-bridge-1-"
+global gFlaskPick := 0
 
 CoordMode("Pixel", "Screen")
 CoordMode("Mouse", "Screen")
@@ -190,7 +191,6 @@ ConditionMenu(ctrl, row, *) {
 CreateGeneralTab() {
     global gSettings, gDraft
     Heading(gSettings, "x36 y56 w760 h24", "Клавиши")
-    gSettings.AddButton("x608 y52 w188 h28", "Установить мод Noita…").OnEvent("Click", InstallBridge)
     for index, item in [["StartKey", "Запуск ролла"], ["StopKey", "Остановка ролла"], ["InvKey", "Инвентарь в Noita"]] {
         x := 36 + (index - 1) * 216
         gSettings.AddText("x" x " y88 w196 h20", item[2])
@@ -198,8 +198,8 @@ CreateGeneralTab() {
     }
     gSettings.AddText("x36 y148 w760 h20 c635D53", "Инвентарь должен открываться и закрываться одной клавишей, например Tab")
 
-    Heading(gSettings, "x36 y184 w760 h24", "Загрузка при ручных проверках")
-    gSettings.AddText("x36 y212 w760 h36 c635D53", "Снимите пиксель с экрана загрузки. Условия по названию получают сигнал о готовности от мода.")
+    Heading(gSettings, "x36 y184 w760 h24", "Ожидание загрузки")
+    gSettings.AddText("x36 y212 w760 h36 c635D53", "Пока пиксель загрузки сохраняет заданный цвет, скрипт ждёт появления игры.")
     AddPointHeaders(244, true)
     AddGeneralPoint(268, "Пиксель загрузки", "load", gDraft.Load, true)
 
@@ -210,52 +210,11 @@ CreateGeneralTab() {
         AddGeneralPoint(396 + (index - 1) * 40, caption, "Click" index, gDraft.Clicks[index])
 }
 
-InstallBridge(*) {
-    folder := NoitaFolder(ProcessExist("noita.exe"))
-    folder := DirSelect(folder != "" ? "*" folder : "", 0, "Папка Noita, в которой лежит noita.exe")
-    if folder != ""
-        InstallBridgeInto(folder)
-}
-
 NoitaFolder(pid) {
     folder := ""
     if pid
         try SplitPath(ProcessGetPath(pid), , &folder)
     return folder
-}
-
-InstallBridgeInto(folder) {
-    if !FileExist(folder "\noita.exe") {
-        MsgBox("Выберите папку, где находится noita.exe.", "Noita Reload", "Icon!")
-        return
-    }
-    destination := folder "\mods\noita_reload_bridge"
-    try {
-        DirCreate(destination)
-        FileInstall("noita_reload_bridge\mod.xml", destination "\mod.xml", true)
-        FileInstall("noita_reload_bridge\init.lua", destination "\init.lua", true)
-    } catch as err {
-        MsgBox("Не удалось установить мод.`n" err.Message, "Noita Reload", "Icon!")
-        return
-    }
-    MsgBox("Файлы скопированы. Если мод не появился в меню, перезапустите Noita.`n`n" BridgeSetupHelp(), "Мод установлен")
-}
-
-RequireBridge(gameWindow) {
-    folder := NoitaFolder(WinGetPID(gameWindow))
-    if folder = ""
-        return true
-    destination := folder "\mods\noita_reload_bridge"
-    if FileExist(destination "\mod.xml") && FileExist(destination "\init.lua")
-        return true
-    if MsgBox("Условия по названию требуют Noita Reload Bridge. Установить мод в папку игры?"
-        , "Noita Reload", 0x40034) = "Yes"
-        InstallBridgeInto(folder)
-    return false
-}
-
-BridgeSetupHelp() {
-    return "В Noita откройте «Моды», включите «Небезопасные моды» и Noita Reload Bridge. Примените изменения и войдите в обычный забег без паузы."
 }
 
 AddPointHeaders(y, withColor := false) {
@@ -413,7 +372,8 @@ OpenCondition(row := 0) {
             type.Choose(index)
     type.OnEvent("Change", (*) => ShowConditionFields())
 
-    gCondition.AddText("x24 y88 w492 h24 c635D53 vChoiceNote")
+    gCondition.AddText("x24 y88 w350 h24 c635D53 vChoiceNote")
+    gCondition.AddButton("x380 y82 w136 h28 vFlaskPick", "Снять цвет").OnEvent("Click", BeginFlaskPick)
     choices := gCondition.AddListView("x24 y116 w492 h224 Checked -Multi NoSortHdr -Hdr vChoices", ["Значение"])
     choices.ModifyCol(1, 460)
 
@@ -442,22 +402,28 @@ TargetKinds() {
 }
 
 ShowConditionFields(selected := []) {
-    global gCondition
+    global gCondition, gDraft
     kind := TargetKinds()[gCondition["Kind"].Value]
     isPixel := kind = "pixel"
     gCondition["ConditionError"].Text := ""
     gCondition["ChoiceNote"].Visible := !isPixel
     gCondition["Choices"].Visible := !isPixel
+    gCondition["FlaskPick"].Visible := kind = "flask"
     for name in ["PixelLabel", "PixelName", "CompareLabel", "ColorLabel", "XLabel", "YLabel",
         "Compare", "checkColor", "checkX", "checkY", "Pick"]
         gCondition[name].Visible := isPixel
     if isPixel
         return
-    gCondition["ChoiceNote"].Text := "Подойдёт любое из отмеченных значений"
+    gCondition["ChoiceNote"].Text := kind = "flask" ? "Выберите строку и снимите цвет содержимого"
+        : "Подойдёт любое из отмеченных значений"
     choices := gCondition["Choices"]
     choices.Delete()
-    for item in TargetCatalog()[kind].Choices
-        choices.Add(HasChoice(selected, item[1]) ? "Check" : "", item[2])
+    for item in TargetCatalog()[kind].Choices {
+        label := item[2]
+        if kind = "flask" && gDraft.FlaskColors.Has(item[1])
+            label .= " · цвет записан"
+        choices.Add(HasChoice(selected, item[1]) ? "Check" : "", label)
+    }
 }
 
 AcceptCondition(row, enabled) {
@@ -606,7 +572,8 @@ BeginPick(kind) {
         gCondition.Hide()
     gSettings.Hide()
     gMain.Hide()
-    target := kind = "check" ? "пиксель в открытом инвентаре"
+    target := kind = "flask" ? "цвет жидкости внутри первой фляги"
+        : kind = "check" ? "пиксель в открытом инвентаре"
         : kind = "load" ? "пиксель экрана загрузки" : "нужную кнопку меню"
     ToolTip("Наведите курсор на " target " и нажмите Ctrl+Alt+P`nCtrl+Alt+Esc — отменить захват")
 }
@@ -621,6 +588,10 @@ CapturePoint() {
         return
     try {
         MouseGetPos(&x, &y)
+        if gPick = "flask" {
+            SaveFlaskColor(x, y)
+            return
+        }
         fields := gPick = "check" ? gCondition : gSettings
         if gPick = "check" || gPick = "load"
             color := FormatColor(ReadPixel(x, y))
@@ -636,6 +607,33 @@ CapturePoint() {
         if gPick
             EndPick()
     }
+}
+
+BeginFlaskPick(*) {
+    global gCondition, gFlaskPick
+    row := gCondition["Choices"].GetNext()
+    if !row {
+        gCondition["ConditionError"].Text := "Выберите строку с содержимым фляги."
+        return
+    }
+    gFlaskPick := row
+    BeginPick("flask")
+}
+
+SaveFlaskColor(x, y) {
+    global gDraft, gCondition, gFlaskPick
+    window := WinExist("ahk_exe noita.exe")
+    if !window
+        throw Error("Откройте Noita.")
+    rect := NoitaScreenRect("ahk_id " window)
+    area := ScreenArea(rect, 99, 20, 119, 40)
+    if x < area[1] || y < area[2] || x > area[3] || y > area[4]
+        throw Error("Наведите курсор на жидкость внутри первой фляги в открытом инвентаре.")
+    item := TargetCatalog()["flask"].Choices[gFlaskPick]
+    gDraft.FlaskColors[item[1]] := {X: Round((x - rect.X) / rect.Scale, 3),
+        Y: Round((y - rect.Y) / rect.Scale, 3), Color: ReadPixel(x, y)}
+    gCondition["Choices"].Modify(gFlaskPick, "Check Col1", item[2] " · цвет записан")
+    gCondition["ConditionError"].Text := "Цвет записан"
 }
 
 EndPick() {
@@ -722,9 +720,11 @@ StartRoll(*) {
         return
     }
     gameWindow := "ahk_id " game
-    usesBridge := RollUses(groups, false)
-    if usesBridge && !RequireBridge(gameWindow)
+    try search := PrepareScreenSearch(gameWindow, groups, gConfig)
+    catch as err {
+        MsgBox(err.Message, "Noita Reload", 0x40030)
         return
+    }
     try SaveConfig(gConfig, gConfigFile)
     catch as err {
         MsgBox("Не удалось записать настройки.`n" err.Message, "Noita Reload", "Icon!")
@@ -732,8 +732,7 @@ StartRoll(*) {
     }
 
     run := {Window: gameWindow, Stop: false, FocusLost: false, Attempts: 0, Inventory: false}
-    usesPixels := RollUses(groups, true)
-    request := "", previousWorld := ""
+    usesInventory := RollUsesInventory(groups)
     gRun := run
     SetRunning(true)
     status := "Ролл остановлен"
@@ -744,23 +743,20 @@ StartRoll(*) {
         WinActivate(run.Window)
         if !WinWaitActive(run.Window, , 2)
             throw Error("Не удалось переключиться на окно Noita.")
-        if usesBridge
-            request := RequestBridge()
         while CanContinue(run) {
-            snapshot := 0
-            if usesBridge {
-                gMain["Status"].Text := previousWorld = "" ? "Ожидание данных Noita" : "Ожидание нового забега"
-                snapshot := WaitForBridge(run, request, previousWorld)
-                if !snapshot
-                    break
-                previousWorld := snapshot.World
-            } else if !WaitForLoadingPixel(run, gConfig.Load)
+            if !WaitForLoadingPixel(run, gConfig.Load)
                 break
-            if usesPixels {
+            rect := NoitaScreenRect(run.Window)
+            snapshot := {Values: Map()}
+            ReadScreenChests(search, rect, snapshot)
+            if !CanContinue(run)
+                break
+            if usesInventory {
                 Send("{" gConfig.InvKey "}")
                 run.Inventory := true
                 if !WaitDuringRoll(run, 300)
                     break
+                ReadScreenInventory(search, rect, snapshot)
             }
 
             run.Attempts += 1
@@ -786,8 +782,6 @@ StartRoll(*) {
         status := "Ошибка ролла"
         detail := err.Message
     } finally {
-        if request != ""
-            CloseBridgeRequest(request)
         try CloseInventory(run)
         gRun := 0
         SetRunning(false)
@@ -900,10 +894,10 @@ BuildRollGroups(config) {
     return groups
 }
 
-RollUses(groups, pixel) {
+RollUsesInventory(groups) {
     for group in groups
         for check in group.Checks
-            if (check.Kind = "pixel") = pixel
+            if check.Kind != "chest"
                 return true
     return false
 }
@@ -993,59 +987,11 @@ TargetCatalog() {
     return catalog
 }
 
-RequestBridge() {
-    global gBridgePrefix
-    request := A_NowUTC "-" A_TickCount "-" DllCall("GetCurrentProcessId", "uint")
-    file := FileOpen(gBridgePrefix "request", "w", "UTF-8-RAW")
-    file.Write(request)
-    file.Close()
-    return request
-}
-
-CloseBridgeRequest(request) {
-    global gBridgePrefix
-    try {
-        if FileRead(gBridgePrefix "request", "UTF-8") = request
-            FileDelete(gBridgePrefix "request")
-    }
-}
-
-WaitForBridge(run, request, previousWorld) {
-    global gBridgePrefix
-    deadline := A_TickCount + (previousWorld = "" ? 7000 : 40000)
-    while CanContinue(run) {
-        raw := ""
-        try raw := FileRead(gBridgePrefix "state", "UTF-8 m8192")
-        snapshot := ParseBridgeSnapshot(raw, request)
-        if snapshot && snapshot.World != previousWorld
-            return snapshot
-        if A_TickCount >= deadline
-            throw Error(previousWorld = "" ? "Noita не передала данные о забеге.`n`n" BridgeSetupHelp()
-                : "Новый забег не загрузился. Проверьте клики перезапуска.")
-        Sleep(60)
-    }
-    return 0
-}
-
-ParseBridgeSnapshot(raw, request) {
-    lines := StrSplit(RTrim(raw, "`r`n"), "`n", "`r")
-    if lines.Length < 2
-        return 0
-    header := StrSplit(lines[1], "`t")
-    if header.Length != 4 || header[1] != "NoitaReload" || header[2] != request
-        || !RegExMatch(header[3], "^\d+-\d+-\d+$") || !RegExMatch(header[4], "^\d+$")
-        || lines[lines.Length] != "end`t" header[2] "`t" header[3] "`t" header[4]
-        return 0
-    values := Map()
-    Loop lines.Length - 2 {
-        fields := StrSplit(lines[A_Index + 1], "`t")
-        if fields.Length != 2 || !TargetCatalog().Has(fields[1]) || !RegExMatch(fields[2], "i)^[a-z0-9_]+$")
-            return 0
-        if !values.Has(fields[1])
-            values[fields[1]] := Map()
-        values[fields[1]][fields[2]] := true
-    }
-    return {World: header[3], Values: values}
+CatalogChoice(kind, id) {
+    for item in TargetCatalog()[kind].Choices
+        if item[1] = id
+            return item[2]
+    return id
 }
 
 ReadPixel(x, y) {
@@ -1100,12 +1046,14 @@ CopyConfig(config) {
     for group in config.Groups
         copy.Groups.Push(CopyGroupData(group))
     copy.Clicks := config.Clicks.Clone()
+    copy.FlaskColors := config.FlaskColors.Clone()
     return copy
 }
 
 LoadConfig(path) {
     config := {
         StartKey: "F6", StopKey: "F7", InvKey: "Tab", Target: 0, Groups: [],
+        FlaskColors: Map("magic_liquid_movement_faster", {X: 111, Y: 32.667, Color: 0x7D8E6B}),
         Load: {X: 50, Y: 500, Color: 0x000000},
         Clicks: [{X: 957, Y: 728}, {X: 656, Y: 374}, {X: 920, Y: 547}]
     }
@@ -1121,6 +1069,13 @@ LoadConfig(path) {
     for index, point in config.Clicks {
         point.X := ReadIniInt(path, "Buttons", "Btn" index "X", point.X)
         point.Y := ReadIniInt(path, "Buttons", "Btn" index "Y", point.Y)
+    }
+
+    for item in TargetCatalog()["flask"].Choices {
+        value := IniRead(path, "FlaskColors", item[1], "")
+        parts := StrSplit(value, ",")
+        if parts.Length = 3 && IsNumber(parts[1]) && IsNumber(parts[2]) && TryParseColor(parts[3], &color)
+            config.FlaskColors[item[1]] := {X: Float(parts[1]), Y: Float(parts[2]), Color: color}
     }
 
     if IniRead(path, "Roll", "Count", "") = "" {
@@ -1221,6 +1176,9 @@ SaveConfig(config, path) {
             }
         }
     }
+    text .= "`r`n[FlaskColors]`r`n"
+    for id, point in config.FlaskColors
+        text .= id "=" point.X "," point.Y "," FormatColor(point.Color) "`r`n"
     temporary := path "." DllCall("GetCurrentProcessId", "uint") ".tmp"
     try {
         file := FileOpen(temporary, "w", "UTF-16")
